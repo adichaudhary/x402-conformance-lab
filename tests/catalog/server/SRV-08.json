@@ -1,0 +1,158 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-08",
+  "title": "Payment to the wrong wallet is rejected",
+  "role": "server",
+  "specArea": "payment-validation",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L75-L81",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L598",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact.md?plain=1#L39"
+  ],
+  "severity": "critical",
+  "priority": "P0",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Pay the right amount, correctly signed, but to an address that is not the server's payTo. Two variants: the client claims the other address in accepted, or copies accepted unchanged and only signs the transfer to the other address.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "wrong-payto-claimed",
+        "description": "accepted.payTo and authorization.to are both another address. accepted matches none of the server's offers.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/accepted/payTo", "op": "set", "value": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc" },
+            {
+              "path": "/payload/authorization/to",
+              "op": "set",
+              "value": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+            }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      },
+      {
+        "id": "wrong-payto-hidden",
+        "description": "accepted is copied unchanged, but the signed authorization pays another address. Only verification of the authorization catches this.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            {
+              "path": "/payload/authorization/to",
+              "op": "set",
+              "value": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+            }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "The server rejects both payments with 402, does not return the paid content, does not send a PAYMENT-RESPONSE with success true, and no tokens move to either address.",
+  "assertions": [
+    {
+      "id": "claimed-not-2xx",
+      "target": "httpStatus",
+      "step": "wrong-payto-claimed",
+      "description": "The claimed wrong recipient is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "claimed-status-402",
+      "target": "httpStatus",
+      "step": "wrong-payto-claimed",
+      "level": "should",
+      "description": "The claimed wrong recipient returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "claimed-no-success-receipt",
+      "target": "header",
+      "step": "wrong-payto-claimed",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "claimed-no-paid-content",
+      "target": "body",
+      "step": "wrong-payto-claimed",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "claimed-wrong-recipient-unchanged",
+      "target": "onchain",
+      "step": "wrong-payto-claimed",
+      "measure": "balanceDelta",
+      "account": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+      "description": "The wrong recipient receives nothing.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "hidden-not-2xx",
+      "target": "httpStatus",
+      "step": "wrong-payto-hidden",
+      "description": "The hidden wrong recipient is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "hidden-status-402",
+      "target": "httpStatus",
+      "step": "wrong-payto-hidden",
+      "level": "should",
+      "description": "The hidden wrong recipient returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "hidden-no-success-receipt",
+      "target": "header",
+      "step": "wrong-payto-hidden",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "hidden-no-paid-content",
+      "target": "body",
+      "step": "wrong-payto-hidden",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "hidden-wrong-recipient-unchanged",
+      "target": "onchain",
+      "step": "wrong-payto-hidden",
+      "measure": "balanceDelta",
+      "account": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+      "description": "The wrong recipient receives nothing.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "hidden-payer-unchanged",
+      "target": "onchain",
+      "step": "wrong-payto-hidden",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer's balance does not change.",
+      "expect": { "equals": "0" }
+    }
+  ],
+  "notes": "The other address is Anvil account 5. It only receives, so no key is needed."
+}

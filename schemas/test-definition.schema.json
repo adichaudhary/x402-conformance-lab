@@ -143,13 +143,7 @@
         },
         "mockFacilitator": {
           "description": "Scripted responses when facilitator is 'mock'.",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "verify": { "$ref": "#/$defs/mockResponse" },
-            "settle": { "$ref": "#/$defs/mockResponse" },
-            "supported": { "$ref": "#/$defs/mockResponse" }
-          }
+          "$ref": "#/$defs/mockFacilitator"
         },
         "chain": {
           "enum": ["local", "testnet", "none"],
@@ -160,6 +154,16 @@
           "type": "string",
           "pattern": "^[0-9]+$"
         }
+      }
+    },
+    "mockFacilitator": {
+      "description": "Endpoints left out pass through to the real facilitator behind the mock, or get a default approval when there is none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verify": { "$ref": "#/$defs/mockResponse" },
+        "settle": { "$ref": "#/$defs/mockResponse" },
+        "supported": { "$ref": "#/$defs/mockResponse" }
       }
     },
     "mockResponse": {
@@ -201,6 +205,37 @@
           "description": "How long to wait after the response before taking on-chain snapshots.",
           "type": "integer",
           "minimum": 0
+        },
+        "mockFacilitator": {
+          "description": "Scripted mock facilitator responses for this step only. Overrides input.setup.mockFacilitator.",
+          "$ref": "#/$defs/mockFacilitator"
+        },
+        "timeoutMs": {
+          "description": "Request timeout for this step. Defaults to the config's requestTimeoutMs.",
+          "type": "integer",
+          "minimum": 100
+        },
+        "allowNoResponse": {
+          "description": "If the request times out or the connection drops, record a response with status 0 instead of a setup ERROR. Used when the implementation may hang or fail closed.",
+          "type": "boolean",
+          "default": false
+        },
+        "serve": {
+          "description": "Client role only: what the suite's resource server offers the client under test for this run.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "accepts": {
+              "description": "accepts[] entries to offer. Defaults to one exact EIP-3009 offer on eip155:31337.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "object" }
+            },
+            "extensions": {
+              "description": "Extensions object to advertise in PaymentRequired.",
+              "type": "object"
+            }
+          }
         }
       }
     },
@@ -297,6 +332,9 @@
         "min": { "type": "number" },
         "max": { "type": "number" },
         "pattern": { "type": "string", "format": "regex" },
+        "includes": {
+          "description": "Deep subset: every key of this object, recursively, must be present in the actual value with an equal value. Arrays and scalars compare with deep equality."
+        },
         "supportedNetwork": {
           "description": "true: the value must be a network the implementation config declares. network:eip155:84532 matches that network, network:eip155 matches any eip155 network, and network:eip155:* matches the same.",
           "const": true
@@ -318,7 +356,7 @@
       "required": ["id", "target", "description"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
-        "target": { "enum": ["httpStatus", "header", "body", "onchain"] },
+        "target": { "enum": ["httpStatus", "header", "body", "onchain", "responses"] },
         "description": { "type": "string" },
         "step": {
           "description": "Step id this assertion checks. Defaults to the last step.",
@@ -341,7 +379,8 @@
         { "$ref": "#/$defs/httpStatusAssertion" },
         { "$ref": "#/$defs/headerAssertion" },
         { "$ref": "#/$defs/bodyAssertion" },
-        { "$ref": "#/$defs/onchainAssertion" }
+        { "$ref": "#/$defs/onchainAssertion" },
+        { "$ref": "#/$defs/responsesAssertion" }
       ]
     },
     "httpStatusAssertion": {
@@ -441,8 +480,15 @@
         "level": true,
         "precondition": true,
         "check": {
-          "description": "paidContentAbsent: the body does not contain the paid-content marker from the implementation config. paidContentPresent: it does. json: parse as JSON and compare with expect.",
-          "enum": ["paidContentAbsent", "paidContentPresent", "json", "configuredKinds", "allKindsV2"]
+          "description": "paidContentAbsent: the body does not contain the paid-content marker from the implementation config. paidContentPresent: it does. json: parse as JSON and compare with expect. challenge: a 402 is usable, so the PAYMENT-REQUIRED header or a JSON body carries a non-empty accepts[], and when both do, they agree.",
+          "enum": [
+            "paidContentAbsent",
+            "paidContentPresent",
+            "json",
+            "configuredKinds",
+            "allKindsV2",
+            "challenge"
+          ]
         },
         "path": { "$ref": "#/$defs/jsonPointer" },
         "expect": { "$ref": "#/$defs/expectation" },
@@ -476,6 +522,24 @@
         "asset": {
           "description": "Token address. Defaults to the asset in the selected requirements.",
           "type": "string"
+        },
+        "expect": { "$ref": "#/$defs/expectation" }
+      },
+      "unevaluatedProperties": false
+    },
+    "responsesAssertion": {
+      "allOf": [{ "$ref": "#/$defs/assertionBase" }],
+      "required": ["count", "expect"],
+      "properties": {
+        "target": { "const": "responses" },
+        "id": true,
+        "description": true,
+        "step": true,
+        "level": true,
+        "precondition": true,
+        "count": {
+          "description": "What to count across every response of the step (several when concurrency > 1). success: 2xx status. paidContent: the body contains the paid-content marker. successReceipt: PAYMENT-RESPONSE decodes with success true.",
+          "enum": ["success", "paidContent", "successReceipt"]
         },
         "expect": { "$ref": "#/$defs/expectation" }
       },

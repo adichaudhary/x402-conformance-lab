@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/implementation-config.schema.json",
+  "name": "official-typescript-fetch-client",
+  "displayName": "Official x402 TypeScript client (@x402/fetch)",
+  "version": "@x402/fetch 2.32.0",
+  "role": "client",
+  "url": "http://localhost:4430",
+  "resource": { "path": "/paid", "paidContentMarker": "x402-conformance-client-paid-content" },
+  "features": ["scheme:exact", "network:eip155:31337"],
+  "wallet": { "privateKeyEnv": "X402_TEST_PRIVATE_KEY" },
+  "client": {
+    "command": ["node", "--import", "tsx", "implementations/official-typescript-fetch/client.ts"],
+    "timeoutMs": 30000
+  },
+  "notes": "No chain needed. The suite serves the 402 itself and only inspects the payment the client signs."
+}

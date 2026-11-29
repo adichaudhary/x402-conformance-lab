@@ -2,10 +2,14 @@ import { getAddress, type Address } from "viem";
 import { SPEC_COMMIT, SUITE_VERSION } from "../version.js";
 import { evaluateAssertion, type StepResponse } from "./assertions.js";
 import { readErc20Balance } from "./chain.js";
+import { runClientStep } from "./client.js";
 import { missingFeatures, type ImplementationConfig } from "./config.js";
 import { decodeBase64Json } from "./expect.js";
 import { createPaymentSignature, signingAccount, type SignedPayment } from "./payment.js";
-import type { AssertionResult, Step, TestDefinition, TestResult } from "./types.js";
+import { SetupError } from "./setup-error.js";
+import type { AssertionResult, MockFacilitatorScript, Step, TestDefinition, TestResult } from "./types.js";
+
+export { SetupError } from "./setup-error.js";
 
 export interface RunnerDeps {
   /** ERC-20 `balanceOf`. Defaults to Anvil at `X402_RPC_URL` or `http://127.0.0.1:8545`. */
@@ -24,16 +28,6 @@ export interface Report {
   results: TestResult[];
 }
 
-/** Our setup failed. The result is ERROR, not FAIL. */
-class SetupError extends Error {
-  constructor(
-    message: string,
-    readonly step?: string,
-  ) {
-    super(message);
-  }
-}
-
 interface ResolvedDeps {
   balanceOf: (asset: Address, account: Address) => Promise<bigint>;
   sleep: (ms: number) => Promise<void>;
@@ -45,6 +39,9 @@ function resolveDeps(deps?: RunnerDeps): ResolvedDeps {
     sleep: deps?.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   };
 }
+
+/** A timeout or dropped connection, as opposed to an HTTP response. */
+class NoResponse extends Error {}
 
 async function request(
   url: URL,
@@ -64,8 +61,17 @@ async function request(
     });
   } catch (err) {
     const cause = (err as Error & { cause?: Error }).cause;
-    throw new SetupError(`request to ${url} failed: ${cause?.message ?? (err as Error).message}`, stepId);
+    const message = `request to ${url} failed: ${cause?.message ?? (err as Error).message}`;
+    throw new NoResponse(message);
   }
+}
+
+async function recordResponse(response: Response): Promise<Omit<StepResponse, "payment" | "balances">> {
+  return {
+    status: response.status,
+    headers: Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v])),
+    body: await response.text(),
+  };
 }
 
 async function fetchPaymentRequired(
@@ -74,7 +80,12 @@ async function fetchPaymentRequired(
   timeoutMs: number,
   stepId: string,
 ): Promise<unknown> {
-  const response = await request(url, method, { Accept: "application/json" }, timeoutMs, stepId);
+  let response: Response;
+  try {
+    response = await request(url, method, { Accept: "application/json" }, timeoutMs, stepId);
+  } catch (err) {
+    throw new SetupError((err as Error).message, stepId);
+  }
   const header = response.headers.get("payment-required");
   await response.text();
   if (!header) {
@@ -95,6 +106,7 @@ function stepIdOf(def: TestDefinition, step: string | undefined): string {
 /** Accounts named by this step's balanceDelta assertions, and the token to read. */
 function balanceReads(
   def: TestDefinition,
+  config: ImplementationConfig,
   stepId: string,
   payer: Address,
   payTo: string,
@@ -106,9 +118,11 @@ function balanceReads(
     if (a.target !== "onchain" || a.measure !== "balanceDelta" || stepIdOf(def, a.step) !== stepId) continue;
     if (a.asset) assets.add(a.asset);
     if (a.account === "facilitator") {
-      throw new SetupError("facilitator balance checks are not implemented yet", stepId);
-    }
-    if (a.account === "payer") accounts.set("payer", payer);
+      if (!config.facilitatorAddress) {
+        throw new SetupError("facilitator balance checks need facilitatorAddress in the config", stepId);
+      }
+      accounts.set("facilitator", getAddress(config.facilitatorAddress));
+    } else if (a.account === "payer") accounts.set("payer", payer);
     else if (a.account === "payTo") accounts.set("payTo", getAddress(payTo));
     else accounts.set(a.account, getAddress(a.account));
   }
@@ -134,6 +148,43 @@ async function snapshotBalances(
   return out;
 }
 
+/**
+ * Points the suite's mock facilitator at this step's script, or back to
+ * pass-through. Does nothing unless the config names the mock's control URL.
+ */
+async function scriptMockFacilitator(
+  config: ImplementationConfig,
+  script: MockFacilitatorScript | undefined,
+  stepId?: string,
+): Promise<void> {
+  const control = config.mockFacilitator?.controlUrl;
+  if (!control) return;
+  const url = new URL("__mock/script", control.endsWith("/") ? control : `${control}/`);
+  try {
+    const res = script
+      ? await fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(script),
+          signal: AbortSignal.timeout(5_000),
+        })
+      : await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(5_000) });
+    await res.text();
+    if (!res.ok) throw new Error(`status ${res.status}`);
+  } catch (err) {
+    throw new SetupError(
+      `could not script the mock facilitator at ${control}: ${(err as Error).message}`,
+      stepId,
+    );
+  }
+}
+
+/** The /verify or /settle body a resource server would send for this payment. */
+function facilitatorBody(signed: SignedPayment): string {
+  const paymentPayload: unknown = JSON.parse(Buffer.from(signed.header, "base64").toString("utf8"));
+  return JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements: signed.requirement });
+}
+
 async function sendStep(
   step: Step,
   def: TestDefinition,
@@ -141,15 +192,12 @@ async function sendStep(
   sent: Map<string, string>,
   signedPayments: Map<string, SignedPayment>,
   deps: ResolvedDeps,
-) {
-  if ((step.concurrency ?? 1) > 1) {
-    throw new SetupError("concurrent steps are not implemented yet", step.id);
-  }
+): Promise<StepResponse> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const path = step.path ?? config.resource?.path ?? "/";
   const url = new URL(path, config.url);
   const method = step.method ?? config.resource?.method ?? "GET";
-  const timeoutMs = config.requestTimeoutMs ?? 10_000;
+  const timeoutMs = step.timeoutMs ?? config.requestTimeoutMs ?? 10_000;
   let signed: SignedPayment | undefined;
   let requestBody: string | undefined;
   const p = step.payment;
@@ -163,8 +211,14 @@ async function sendStep(
       const prior = sent.get(p.replayOf!);
       if (prior === undefined)
         throw new SetupError(`step "${p.replayOf}" sent no payment to replay`, step.id);
-      headers["PAYMENT-SIGNATURE"] = prior;
       signed = signedPayments.get(p.replayOf!);
+      if (def.role === "facilitator") {
+        if (!signed) throw new SetupError(`step "${p.replayOf}" has no signed payment to replay`, step.id);
+        requestBody = facilitatorBody(signed);
+        headers["Content-Type"] = "application/json";
+      } else {
+        headers["PAYMENT-SIGNATURE"] = prior;
+      }
       break;
     }
     case "valid":
@@ -188,21 +242,16 @@ async function sendStep(
       }
       try {
         const payer = signingAccount(config.wallet?.privateKeyEnv);
-        const other =
-          p.signatureVariant === "different-key"
-            ? signingAccount(config.wallet?.otherPrivateKeyEnv)
-            : undefined;
+        const needsOther =
+          p.signatureVariant === "different-key" ||
+          (p.modifications ?? []).some((m) => JSON.stringify(m.value ?? "").includes("${wallet.other}"));
+        const other = needsOther ? signingAccount(config.wallet?.otherPrivateKeyEnv) : undefined;
         signed = await createPaymentSignature(required, p, payer, other);
       } catch (err) {
         throw new SetupError((err as Error).message, step.id);
       }
       if (def.role === "facilitator") {
-        const paymentPayload: unknown = JSON.parse(Buffer.from(signed.header, "base64").toString("utf8"));
-        requestBody = JSON.stringify({
-          x402Version: 2,
-          paymentPayload,
-          paymentRequirements: signed.requirement,
-        });
+        requestBody = facilitatorBody(signed);
         headers["Content-Type"] = "application/json";
       } else {
         headers["PAYMENT-SIGNATURE"] = signed.header;
@@ -222,23 +271,32 @@ async function sendStep(
     throw new SetupError("on-chain checks need a signed payment to identify payer and payTo", step.id);
   }
   const reads = signed
-    ? balanceReads(def, step.id, signed.payer, signed.requirement.payTo, signed.requirement.asset)
+    ? balanceReads(def, config, step.id, signed.payer, signed.requirement.payTo, signed.requirement.asset)
     : undefined;
   const before =
     reads && reads.accounts.size > 0
       ? await snapshotBalances(reads.accounts, reads.asset, deps.balanceOf, step.id)
       : undefined;
 
-  const response = await request(url, method, headers, timeoutMs, step.id, requestBody);
+  const copies = step.concurrency ?? 1;
+  const sendOne = async (): Promise<StepResponse> => {
+    try {
+      return await recordResponse(await request(url, method, headers, timeoutMs, step.id, requestBody));
+    } catch (err) {
+      if (err instanceof NoResponse && step.allowNoResponse) {
+        return { status: 0, headers: {}, body: "", noResponse: true };
+      }
+      throw new SetupError((err as Error).message, step.id);
+    }
+  };
+  const all = await Promise.all(Array.from({ length: copies }, sendOne));
+
   if (before && step.waitForSettlementMs) await deps.sleep(step.waitForSettlementMs);
   const after = before
     ? await snapshotBalances(reads!.accounts, reads!.asset, deps.balanceOf, step.id)
     : undefined;
 
-  const recorded: StepResponse = {
-    status: response.status,
-    headers: Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v])),
-    body: await response.text(),
+  const extra: Partial<StepResponse> = {
     ...(signed
       ? {
           payment: {
@@ -246,11 +304,13 @@ async function sendStep(
             network: signed.requirement.network,
             amount: signed.requirement.amount,
           },
+          requirement: signed.requirement as unknown as Record<string, unknown>,
         }
       : {}),
     ...(before && after ? { balances: { before, after } } : {}),
   };
-  return recorded;
+  const first = { ...all[0]!, ...extra };
+  return copies > 1 ? { ...first, all: all.map((r) => ({ ...r, ...extra })) } : first;
 }
 
 export async function runTest(
@@ -291,9 +351,22 @@ export async function runTest(
   const responses = new Map<string, StepResponse>();
   const sent = new Map<string, string>();
   const signedPayments = new Map<string, SignedPayment>();
+  const resolved = resolveDeps(deps);
+  const usesMock = def.input.steps.some((s) => s.mockFacilitator) || def.input.setup?.mockFacilitator;
   try {
     for (const step of def.input.steps) {
-      responses.set(step.id, await sendStep(step, def, config, sent, signedPayments, resolveDeps(deps)));
+      if (usesMock) {
+        await scriptMockFacilitator(
+          config,
+          step.mockFacilitator ?? def.input.setup?.mockFacilitator,
+          step.id,
+        );
+      }
+      const response =
+        def.role === "client"
+          ? await runClientStep(step, config)
+          : await sendStep(step, def, config, sent, signedPayments, resolved);
+      responses.set(step.id, response);
     }
   } catch (err) {
     const e = err as SetupError;
@@ -302,11 +375,13 @@ export async function runTest(
       assertions: [],
       error: { message: e.message, ...(e.step && { step: e.step }) },
     });
+  } finally {
+    if (usesMock) await scriptMockFacilitator(config, undefined).catch(() => {});
   }
 
   const assertions: AssertionResult[] = def.assertions.map((a) => {
     const stepId = a.step ?? lastStep;
-    return evaluateAssertion(a, stepId, responses.get(stepId)!, config);
+    return evaluateAssertion(a, stepId, responses.get(stepId)!, config, responses);
   });
 
   const failedPrecondition = def.assertions.find(

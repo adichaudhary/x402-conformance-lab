@@ -18,6 +18,8 @@ export interface Expectation {
   pattern?: string;
   /** The value must be a network the implementation config declares in a network:* feature. */
   supportedNetwork?: boolean;
+  /** Deep subset: every key in the expected object must be present with an equal (or deeper-included) value. */
+  includes?: unknown;
   matchesSchema?:
     "PaymentRequired" | "PaymentPayload" | "SettlementResponse" | "VerifyResponse" | "SupportedResponse";
 }
@@ -38,6 +40,27 @@ export interface PaymentSpec {
   replayOf?: string;
 }
 
+export interface MockResponse {
+  status?: number;
+  body?: unknown;
+  delayMs?: number;
+  behavior?: "respond" | "timeout" | "connection-refused";
+}
+
+export interface MockFacilitatorScript {
+  verify?: MockResponse;
+  settle?: MockResponse;
+  supported?: MockResponse;
+}
+
+/** What the suite's resource server offers a client under test (client role only). */
+export interface ServeSpec {
+  /** accepts[] entries to offer. Defaults to one exact EIP-3009 offer on eip155:31337. */
+  accepts?: Record<string, unknown>[];
+  /** Extensions object to advertise in PaymentRequired. */
+  extensions?: Record<string, unknown>;
+}
+
 export interface Step {
   id: string;
   description?: string;
@@ -46,6 +69,14 @@ export interface Step {
   payment: PaymentSpec;
   concurrency?: number;
   waitForSettlementMs?: number;
+  /** Overrides input.setup.mockFacilitator for this step. */
+  mockFacilitator?: MockFacilitatorScript;
+  /** Per-step request timeout. Defaults to the config's requestTimeoutMs. */
+  timeoutMs?: number;
+  /** Record a timeout or dropped connection as "no response" instead of a setup ERROR. */
+  allowNoResponse?: boolean;
+  /** Client role: what the suite's resource server offers for this run. */
+  serve?: ServeSpec;
 }
 
 interface AssertionBase {
@@ -84,7 +115,7 @@ export interface HeaderAssertion extends AssertionBase {
 
 export interface BodyAssertion extends AssertionBase {
   target: "body";
-  check: "paidContentAbsent" | "paidContentPresent" | "json" | "configuredKinds" | "allKindsV2";
+  check: "paidContentAbsent" | "paidContentPresent" | "json" | "configuredKinds" | "allKindsV2" | "challenge";
   path?: string;
   expect?: Expectation;
   passIfAbsent?: boolean;
@@ -98,7 +129,15 @@ export interface OnchainAssertion extends AssertionBase {
   expect: Expectation;
 }
 
-export type Assertion = HttpStatusAssertion | HeaderAssertion | BodyAssertion | OnchainAssertion;
+export interface ResponsesAssertion extends AssertionBase {
+  target: "responses";
+  /** What to count across every response of the step (more than one when concurrency > 1). */
+  count: "success" | "paidContent" | "successReceipt";
+  expect: Expectation;
+}
+
+export type Assertion =
+  HttpStatusAssertion | HeaderAssertion | BodyAssertion | OnchainAssertion | ResponsesAssertion;
 
 export interface TestDefinition {
   id: string;
@@ -118,7 +157,7 @@ export interface TestDefinition {
       facilitator?: "mock" | "verifying" | "implementation";
       chain?: "local" | "testnet" | "none";
       payerFunding?: string;
-      mockFacilitator?: Record<string, unknown>;
+      mockFacilitator?: MockFacilitatorScript;
     };
     steps: Step[];
   };

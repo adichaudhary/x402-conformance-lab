@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schemas/implementation-config.schema.json",
+  "name": "local-facilitator",
+  "displayName": "Official x402 facilitator (@x402/core + @x402/evm) on the local chain (src/facilitator)",
+  "version": "@x402/core 2.32.0",
+  "role": "facilitator",
+  "url": "http://localhost:4022",
+  "features": ["scheme:exact", "network:eip155:31337", "chain:local"],
+  "wallet": { "privateKeyEnv": "X402_TEST_PRIVATE_KEY", "otherPrivateKeyEnv": "X402_TEST_OTHER_PRIVATE_KEY" },
+  "facilitator": {
+    "paymentRequirements": {
+      "scheme": "exact",
+      "network": "eip155:31337",
+      "amount": "10000",
+      "asset": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+      "payTo": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "maxTimeoutSeconds": 60,
+      "extra": { "name": "USDC", "version": "2" }
+    }
+  },
+  "facilitatorAddress": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+  "requestTimeoutMs": 30000,
+  "notes": "Start anvil, then: npm run chain:setup and npm run facilitator. The asset is where TestUSDC lands on a fresh Anvil."
+}

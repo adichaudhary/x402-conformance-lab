@@ -103,3 +103,32 @@ jobs:
           name: e2e-report
           path: reports/
           if-no-files-found: ignore
+
+  local-chain:
+    name: End to end (local chain)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - run: npm ci
+
+      - name: Run the suite on Anvil (official server, facilitator, and client)
+        run: npm run stack:local -- reports/local-stack
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-chain-reports
+          path: |
+            reports/
+            logs/
+          if-no-files-found: ignore

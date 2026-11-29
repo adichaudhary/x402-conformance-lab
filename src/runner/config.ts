@@ -27,6 +27,9 @@ export interface ImplementationConfig {
       extra?: Record<string, unknown>;
     };
   };
+  facilitatorAddress?: string;
+  mockFacilitator?: { controlUrl: string };
+  client?: { command: string[]; timeoutMs?: number };
   requestTimeoutMs?: number;
   notes?: string;
 }

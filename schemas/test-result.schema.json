@@ -74,7 +74,7 @@
       "required": ["id", "target", "level", "status", "description"],
       "properties": {
         "id": { "type": "string" },
-        "target": { "enum": ["httpStatus", "header", "body", "onchain"] },
+        "target": { "enum": ["httpStatus", "header", "body", "onchain", "responses"] },
         "level": { "enum": ["must", "should"] },
         "step": { "type": "string" },
         "description": { "type": "string" },

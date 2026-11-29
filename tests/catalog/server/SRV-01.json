@@ -51,6 +51,12 @@
       "expect": { "matchesSchema": "PaymentRequired" }
     },
     {
+      "id": "is-a-challenge",
+      "target": "body",
+      "check": "challenge",
+      "description": "The 402 is a challenge a client can pay: the PAYMENT-REQUIRED header or a JSON body offers accepts[], and when both do, they agree."
+    },
+    {
       "id": "no-payment-response",
       "target": "header",
       "name": "PAYMENT-RESPONSE",

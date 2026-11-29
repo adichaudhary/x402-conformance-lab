@@ -1,0 +1,78 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-18",
+  "title": "Pending settlement is not reported as success",
+  "role": "server",
+  "specArea": "settlement",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L608",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L225-L252"
+  ],
+  "severity": "medium",
+  "priority": "P1",
+  "advisory": true,
+  "advisoryReason": "The spec defines settlement_pending as non-terminal for the facilitator but does not say what the resource server must send the client. Only a 200 with a successful receipt is clearly wrong. Raised upstream as question 4 in x402-foundation/x402#4145.",
+  "requires": ["facilitator:configurable", "scheme:exact", "network:eip155"],
+  "input": {
+    "scenario": "The mock facilitator approves /verify, then answers /settle with success false and errorReason settlement_pending, carrying a broadcast transaction hash as the spec requires.",
+    "setup": {
+      "facilitator": "mock",
+      "chain": "none",
+      "mockFacilitator": {
+        "verify": { "status": 200, "body": { "isValid": true } },
+        "settle": {
+          "status": 200,
+          "body": {
+            "success": false,
+            "errorReason": "settlement_pending",
+            "transaction": "0xabababababababababababababababababababababababababababababababab",
+            "network": "eip155:31337"
+          }
+        }
+      }
+    },
+    "steps": [
+      {
+        "id": "pending",
+        "payment": { "mode": "valid", "select": { "scheme": "exact", "assetTransferMethod": "eip3009" } }
+      }
+    ]
+  },
+  "expectedBehavior": "The server does not tell the client the payment succeeded: no PAYMENT-RESPONSE with success true. It preferably answers 402 with a PAYMENT-RESPONSE that passes the pending state on, and withholds the paid content until settlement is confirmed.",
+  "assertions": [
+    {
+      "id": "no-success-receipt",
+      "target": "header",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success for a settlement that has not confirmed.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "not-2xx",
+      "target": "httpStatus",
+      "level": "should",
+      "description": "A pending settlement is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "no-paid-content",
+      "target": "body",
+      "check": "paidContentAbsent",
+      "level": "should",
+      "description": "Paid content is withheld until settlement confirms."
+    },
+    {
+      "id": "pending-passed-on",
+      "target": "header",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/errorReason",
+      "level": "should",
+      "description": "The client is told the settlement is pending, so it can reconcile before retrying.",
+      "expect": { "equals": "settlement_pending" }
+    }
+  ]
+}
