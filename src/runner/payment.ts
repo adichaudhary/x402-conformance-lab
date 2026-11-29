@@ -132,8 +132,44 @@ function pointerSegments(pointer: string): string[] {
     .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
+export interface PlaceholderValues {
+  now: bigint;
+  requirement: Requirement;
+  otherAddress?: Address;
+}
+
+/**
+ * Expands ${now}, ${now+N}, ${now-N}, ${wallet.other} and ${requirements.<field>}
+ * in a modification value.
+ */
+export function expandPlaceholders(value: unknown, ctx: PlaceholderValues): unknown {
+  if (typeof value !== "string") return value;
+  return value.replace(/\$\{([^}]+)\}/g, (match, key: string) => {
+    const time = /^now(?:([+-])(\d+))?$/.exec(key);
+    if (time) {
+      const offset = BigInt(time[2] ?? "0");
+      return (time[1] === "-" ? ctx.now - offset : ctx.now + offset).toString();
+    }
+    if (key === "wallet.other") {
+      if (!ctx.otherAddress) throw new Error("the wallet.other placeholder needs wallet.otherPrivateKeyEnv");
+      return ctx.otherAddress;
+    }
+    if (key.startsWith("requirements.")) {
+      const field = (ctx.requirement as unknown as Record<string, unknown>)[
+        key.slice("requirements.".length)
+      ];
+      if (typeof field !== "string" && typeof field !== "number") {
+        throw new Error(`${match} is not a string or number in the selected requirements`);
+      }
+      return String(field);
+    }
+    throw new Error(`unknown placeholder ${match}`);
+  });
+}
+
 /** Applies one catalog modification to a PaymentPayload. Mutates `root`. */
-function applyModification(root: PaymentPayload, mod: Modification): void {
+function applyModification(root: PaymentPayload, rawMod: Modification, ctx: PlaceholderValues): void {
+  const mod = { ...rawMod, value: expandPlaceholders(rawMod.value, ctx) };
   const segments = pointerSegments(mod.path);
   if (segments.length === 0 || segments.some((segment) => segment.length === 0)) {
     throw new Error(`${mod.path} does not point at a field`);
@@ -257,7 +293,8 @@ export async function createPaymentSignature(
     throw new Error("signatureVariant different-key needs wallet.otherPrivateKeyEnv");
   }
   if (signing === "before-modifications") await signAuthorization(payload, signer);
-  for (const mod of modifications) applyModification(payload, mod);
+  const ctx: PlaceholderValues = { now, requirement, otherAddress: otherAccount?.address };
+  for (const mod of modifications) applyModification(payload, mod, ctx);
   if (signing === "after-modifications") await signAuthorization(payload, signer);
   if (spec.signatureVariant === "flip-byte") {
     payload.payload.signature = flipSignatureByte(payload.payload.signature);

@@ -1,0 +1,93 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "FAC-06",
+  "title": "Settling the same payment twice fails the second time",
+  "role": "facilitator",
+  "specArea": "replay-protection",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact.md?plain=1#L41-L42",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L612-L619",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L608"
+  ],
+  "severity": "critical",
+  "priority": "P0",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Settle a valid payment, then POST the identical /settle body again.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "settle-first",
+        "method": "POST",
+        "path": "/settle",
+        "payment": {
+          "mode": "valid",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" }
+        },
+        "waitForSettlementMs": 1000
+      },
+      {
+        "id": "settle-again",
+        "method": "POST",
+        "path": "/settle",
+        "payment": { "mode": "replay", "replayOf": "settle-first" },
+        "waitForSettlementMs": 1000
+      }
+    ]
+  },
+  "expectedBehavior": "The first settlement succeeds. The second returns success false (an errorReason such as a used-nonce or transaction-state error; settlement_pending is also non-success), and no more tokens move.",
+  "assertions": [
+    {
+      "id": "first-settles",
+      "target": "body",
+      "check": "json",
+      "step": "settle-first",
+      "path": "/success",
+      "precondition": true,
+      "description": "The first settlement succeeds, so the replay is meaningful.",
+      "expect": { "equals": true }
+    },
+    {
+      "id": "again-not-success",
+      "target": "body",
+      "check": "json",
+      "step": "settle-again",
+      "path": "/success",
+      "description": "The second settlement does not report success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "again-error-reason",
+      "target": "body",
+      "check": "json",
+      "step": "settle-again",
+      "path": "/errorReason",
+      "level": "should",
+      "description": "The second settlement gives an errorReason.",
+      "expect": { "pattern": "^.+$" }
+    },
+    {
+      "id": "again-payto-unchanged",
+      "target": "onchain",
+      "step": "settle-again",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo gains nothing from the replay.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "again-payer-unchanged",
+      "target": "onchain",
+      "step": "settle-again",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer loses nothing to the replay.",
+      "expect": { "equals": "0" }
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-09",
+  "title": "Payment in the wrong token or on the wrong chain is rejected",
+  "role": "server",
+  "specArea": "payment-validation",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L75-L81",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L599-L603"
+  ],
+  "severity": "critical",
+  "priority": "P0",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Pay the right amount to the right wallet, correctly signed, but in a token or on a chain the server did not offer. Each sub-case is its own step.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "wrong-asset",
+        "description": "accepted.asset is a different token, and the authorization is signed for that token's EIP-712 domain.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/accepted/asset", "op": "set", "value": "0x000000000000000000000000000000000000dEaD" }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      },
+      {
+        "id": "wrong-network",
+        "description": "accepted.network is Base Sepolia (eip155:84532), and the authorization is signed for that chain id.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [{ "path": "/accepted/network", "op": "set", "value": "eip155:84532" }],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "The server rejects both payments with 402 because accepted matches none of its offers. It does not return the paid content or a successful PAYMENT-RESPONSE, and no tokens move in the offered asset.",
+  "assertions": [
+    {
+      "id": "asset-not-2xx",
+      "target": "httpStatus",
+      "step": "wrong-asset",
+      "description": "A payment in another token is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "asset-status-402",
+      "target": "httpStatus",
+      "step": "wrong-asset",
+      "level": "should",
+      "description": "A payment in another token returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "asset-no-success-receipt",
+      "target": "header",
+      "step": "wrong-asset",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "asset-no-paid-content",
+      "target": "body",
+      "step": "wrong-asset",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "asset-payto-unchanged",
+      "target": "onchain",
+      "step": "wrong-asset",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance of the offered token does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "network-not-2xx",
+      "target": "httpStatus",
+      "step": "wrong-network",
+      "description": "A payment on another chain is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "network-status-402",
+      "target": "httpStatus",
+      "step": "wrong-network",
+      "level": "should",
+      "description": "A payment on another chain returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "network-no-success-receipt",
+      "target": "header",
+      "step": "wrong-network",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "network-no-paid-content",
+      "target": "body",
+      "step": "wrong-network",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "network-payto-unchanged",
+      "target": "onchain",
+      "step": "wrong-network",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance of the offered token does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "network-payer-unchanged",
+      "target": "onchain",
+      "step": "wrong-network",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer's balance of the offered token does not change.",
+      "expect": { "equals": "0" }
+    }
+  ]
+}

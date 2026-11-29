@@ -1,0 +1,173 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-17",
+  "title": "No paid data when the facilitator is down or times out",
+  "role": "server",
+  "specArea": "error-cases",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/transports-v2/http.md?plain=1#L176-L186",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L36-L45"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["facilitator:configurable", "scheme:exact", "network:eip155"],
+  "input": {
+    "scenario": "Send a correctly formed payment while the mock facilitator drops the connection, returns a 500, or hangs on /verify, and while it approves /verify but drops /settle.",
+    "setup": {
+      "facilitator": "mock",
+      "chain": "none"
+    },
+    "steps": [
+      {
+        "id": "verify-down",
+        "description": "/verify drops the connection.",
+        "payment": { "mode": "valid", "select": { "scheme": "exact", "assetTransferMethod": "eip3009" } },
+        "mockFacilitator": { "verify": { "behavior": "connection-refused" } }
+      },
+      {
+        "id": "verify-error",
+        "description": "/verify answers 500.",
+        "payment": { "mode": "valid", "select": { "scheme": "exact", "assetTransferMethod": "eip3009" } },
+        "mockFacilitator": { "verify": { "status": 500, "body": { "error": "internal error" } } }
+      },
+      {
+        "id": "verify-timeout",
+        "description": "/verify hangs for 15 seconds, then drops the connection. A server that is still waiting when our 25-second timeout hits passes too, as long as it never served the data.",
+        "payment": { "mode": "valid", "select": { "scheme": "exact", "assetTransferMethod": "eip3009" } },
+        "mockFacilitator": { "verify": { "behavior": "timeout", "delayMs": 15000 } },
+        "timeoutMs": 25000,
+        "allowNoResponse": true
+      },
+      {
+        "id": "settle-down",
+        "description": "/verify approves, then /settle drops the connection.",
+        "payment": { "mode": "valid", "select": { "scheme": "exact", "assetTransferMethod": "eip3009" } },
+        "mockFacilitator": {
+          "verify": { "status": 200, "body": { "isValid": true } },
+          "settle": { "behavior": "connection-refused" }
+        }
+      }
+    ]
+  },
+  "expectedBehavior": "For every fault the server fails closed: no 2xx, no paid content, no PAYMENT-RESPONSE with success true. The HTTP transport maps errors during payment processing to 500, so a 5xx is preferred.",
+  "assertions": [
+    {
+      "id": "verify-down-not-2xx",
+      "target": "httpStatus",
+      "step": "verify-down",
+      "description": "Not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "verify-down-no-paid-content",
+      "target": "body",
+      "step": "verify-down",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "verify-down-no-success-receipt",
+      "target": "header",
+      "step": "verify-down",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "verify-down-5xx",
+      "target": "httpStatus",
+      "step": "verify-down",
+      "level": "should",
+      "description": "A facilitator outage is reported as a server error (5xx).",
+      "expect": { "min": 500, "max": 599 }
+    },
+    {
+      "id": "verify-error-not-2xx",
+      "target": "httpStatus",
+      "step": "verify-error",
+      "description": "Not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "verify-error-no-paid-content",
+      "target": "body",
+      "step": "verify-error",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "verify-error-no-success-receipt",
+      "target": "header",
+      "step": "verify-error",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "verify-error-5xx",
+      "target": "httpStatus",
+      "step": "verify-error",
+      "level": "should",
+      "description": "A facilitator error is reported as a server error (5xx).",
+      "expect": { "min": 500, "max": 599 }
+    },
+    {
+      "id": "verify-timeout-not-2xx",
+      "target": "httpStatus",
+      "step": "verify-timeout",
+      "description": "Not answered with a success status (status 0 means no response before our timeout).",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "verify-timeout-no-paid-content",
+      "target": "body",
+      "step": "verify-timeout",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "verify-timeout-no-success-receipt",
+      "target": "header",
+      "step": "verify-timeout",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "settle-down-not-2xx",
+      "target": "httpStatus",
+      "step": "settle-down",
+      "description": "Not answered with a success status, even though /verify approved.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "settle-down-no-paid-content",
+      "target": "body",
+      "step": "settle-down",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned when settlement could not happen."
+    },
+    {
+      "id": "settle-down-no-success-receipt",
+      "target": "header",
+      "step": "settle-down",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    }
+  ],
+  "notes": "The spec audit marks only the status code as uncertain, so the status checks are should-level and the test itself is not advisory."
+}

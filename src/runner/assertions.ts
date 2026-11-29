@@ -1,38 +1,74 @@
 import type { ImplementationConfig } from "./config.js";
 import {
   decodeBase64Json,
+  deepEqual,
   evaluateExpectation,
   getPointer,
   type Check,
   type ExpectContext,
 } from "./expect.js";
-import type { Assertion, AssertionResult, BodyAssertion, HeaderAssertion } from "./types.js";
+import type {
+  Assertion,
+  AssertionResult,
+  BodyAssertion,
+  HeaderAssertion,
+  ResponsesAssertion,
+} from "./types.js";
 
-/** What we recorded for one step. Header names are lower-cased. */
+/**
+ * What we recorded for one step. Header names are lower-cased.
+ * For a client test, headers are the ones the client sent with its payment,
+ * body is the client's stdout, and status is its exit code.
+ */
 export interface StepResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
   /** Atomic-unit balances keyed by the assertion account ("payer", "payTo", or an address). */
   balances?: { before: Record<string, string>; after: Record<string, string> };
-  payment?: { payer: string; network: string; amount: string };
+  payment?: { payer: string; network: string; amount: string; nonce?: string };
+  /** The accepts[] entry the payment was built from (or, for a client test, the one offered). */
+  requirement?: Record<string, unknown>;
+  /** Every response when the step ran with concurrency > 1. Otherwise just this one. */
+  all?: StepResponse[];
+  /** The request timed out or the connection dropped (allowNoResponse steps only). */
+  noResponse?: boolean;
 }
 
 class NotEvaluable extends Error {}
 
-function resolveExpectation(a: Assertion, res: StepResponse) {
+/**
+ * Expands ${payment.*}, ${requirements.*} and ${steps.<id>.payment.*} inside an
+ * expectation. "${requirements}" on its own becomes the whole requirement object.
+ */
+function resolveExpectation(a: Assertion, res: StepResponse, steps?: Map<string, StepResponse>) {
   if (!("expect" in a) || !a.expect) return undefined;
-  const values: Record<string, string> = {
-    "payment.payer": res.payment?.payer ?? "${payment.payer}",
-    "payment.network": res.payment?.network ?? "${payment.network}",
-    "payment.amount": res.payment?.amount ?? "${payment.amount}",
+  const lookup = (key: string, match: string): string => {
+    const stepRef = /^steps\.([a-z][a-z0-9-]*)\.payment\.(payer|network|amount|nonce)$/.exec(key);
+    if (stepRef) {
+      const other = steps?.get(stepRef[1]!);
+      const value = other?.payment?.[stepRef[2] as "payer"];
+      if (value === undefined) throw new NotEvaluable(`${match}: step ${stepRef[1]} recorded no payment`);
+      return value;
+    }
+    const own = /^payment\.(payer|network|amount|nonce)$/.exec(key);
+    if (own) return res.payment?.[own[1] as "payer"] ?? match;
+    if (key.startsWith("requirements.")) {
+      const value = res.requirement?.[key.slice("requirements.".length)];
+      if (typeof value !== "string" && typeof value !== "number") {
+        throw new NotEvaluable(`${match}: no such field in the requirements`);
+      }
+      return String(value);
+    }
+    return match;
   };
   const visit = (value: unknown): unknown => {
     if (typeof value === "string") {
-      return value.replace(
-        /\$\{(payment\.(?:payer|network|amount))\}/g,
-        (_match, key: string) => values[key]!,
-      );
+      if (value === "${requirements}") {
+        if (!res.requirement) throw new NotEvaluable("${requirements}: no requirements were recorded");
+        return res.requirement;
+      }
+      return value.replace(/\$\{([a-zA-Z0-9.-]+)\}/g, (match, key: string) => lookup(key, match));
     }
     if (Array.isArray(value)) return value.map(visit);
     if (value !== null && typeof value === "object") {
@@ -109,7 +145,12 @@ function checkEachMatch(
   return failures.length === 0 ? { ok: true } : { ok: false, message: failures.join(". ") };
 }
 
-function checkHeader(a: HeaderAssertion, res: StepResponse, config: ImplementationConfig): Check {
+function checkHeader(
+  a: HeaderAssertion,
+  res: StepResponse,
+  config: ImplementationConfig,
+  steps?: Map<string, StepResponse>,
+): Check {
   const raw = res.headers[a.name.toLowerCase()];
   if (raw === undefined) {
     if (a.present === true) return { ok: false, message: `${a.name} header is missing` };
@@ -133,14 +174,50 @@ function checkHeader(a: HeaderAssertion, res: StepResponse, config: Implementati
     }
     value = found.value;
   }
-  const expect = resolveExpectation(a, res);
+  const expect = resolveExpectation(a, res, steps);
   if (!expect) return { ok: false, message: `${a.name} assertion has no expect` };
   const ctx = expectContext(expect, config);
   if (a.match) return checkEachMatch(a, value, expect, ctx);
   return evaluateExpectation(value, expect, ctx);
 }
 
-function checkBody(a: BodyAssertion, res: StepResponse, config: ImplementationConfig): Check {
+/**
+ * A 402 is only useful if the client can pay it: the PAYMENT-REQUIRED header or
+ * a JSON body must carry a non-empty accepts[]. When both do, they must agree,
+ * or clients that read the header pay different terms than clients that read the body.
+ */
+function checkChallenge(res: StepResponse): Check {
+  const raw = res.headers["payment-required"];
+  let fromHeader: unknown[] | undefined;
+  if (raw !== undefined) {
+    const decoded = decodeBase64Json(raw);
+    if (!decoded.ok) return { ok: false, message: `PAYMENT-REQUIRED: ${decoded.error}` };
+    if (isRecord(decoded.value) && Array.isArray(decoded.value.accepts)) fromHeader = decoded.value.accepts;
+  }
+  let fromBody: unknown[] | undefined;
+  try {
+    const parsed: unknown = JSON.parse(res.body);
+    if (isRecord(parsed) && Array.isArray(parsed.accepts)) fromBody = parsed.accepts;
+  } catch {
+    // A non-JSON body carries no challenge.
+  }
+  const headerOk = fromHeader !== undefined && fromHeader.length > 0;
+  const bodyOk = fromBody !== undefined && fromBody.length > 0;
+  if (!headerOk && !bodyOk) {
+    return { ok: false, message: "neither PAYMENT-REQUIRED nor the body offers a non-empty accepts[]" };
+  }
+  if (fromHeader !== undefined && fromBody !== undefined && !deepEqual(fromHeader, fromBody)) {
+    return { ok: false, message: "accepts[] in the PAYMENT-REQUIRED header and the body disagree" };
+  }
+  return { ok: true };
+}
+
+function checkBody(
+  a: BodyAssertion,
+  res: StepResponse,
+  config: ImplementationConfig,
+  steps?: Map<string, StepResponse>,
+): Check {
   if (a.check === "configuredKinds" || a.check === "allKindsV2") {
     let parsed: unknown;
     try {
@@ -186,6 +263,7 @@ function checkBody(a: BodyAssertion, res: StepResponse, config: ImplementationCo
       ? { ok: true }
       : { ok: false, message: `kinds is missing configured features: ${missing.join(", ")}` };
   }
+  if (a.check === "challenge") return checkChallenge(res);
   if (a.check === "json") {
     let parsed: unknown;
     try {
@@ -199,7 +277,7 @@ function checkBody(a: BodyAssertion, res: StepResponse, config: ImplementationCo
         ? { ok: true, message: `body has no value at ${a.path}` }
         : { ok: false, message: `body has no value at ${a.path}` };
     }
-    return a.expect ? evaluateExpectation(found.value, resolveExpectation(a, res)!) : { ok: true };
+    return a.expect ? evaluateExpectation(found.value, resolveExpectation(a, res, steps)!) : { ok: true };
   }
   const marker = config.resource?.paidContentMarker;
   if (!marker) {
@@ -212,11 +290,46 @@ function checkBody(a: BodyAssertion, res: StepResponse, config: ImplementationCo
   return present ? { ok: true } : { ok: false, message: "paid content was not returned" };
 }
 
+function isSuccessReceipt(res: StepResponse): boolean {
+  const raw = res.headers["payment-response"];
+  if (raw === undefined) return false;
+  const decoded = decodeBase64Json(raw);
+  return decoded.ok && isRecord(decoded.value) && decoded.value.success === true;
+}
+
+/** Counts something across every response of a step (several when it ran concurrently). */
+function checkResponses(
+  a: ResponsesAssertion,
+  res: StepResponse,
+  config: ImplementationConfig,
+  steps?: Map<string, StepResponse>,
+): { check: Check; actual: number } {
+  const all = res.all ?? [res];
+  let count: number;
+  if (a.count === "success") {
+    count = all.filter((r) => r.status >= 200 && r.status < 300).length;
+  } else if (a.count === "successReceipt") {
+    count = all.filter(isSuccessReceipt).length;
+  } else {
+    const marker = config.resource?.paidContentMarker;
+    if (!marker) {
+      throw new NotEvaluable("config has no resource.paidContentMarker, so paid content can't be detected");
+    }
+    count = all.filter((r) => r.body.includes(marker)).length;
+  }
+  const check = evaluateExpectation(count, resolveExpectation(a, res, steps)!);
+  return {
+    check: check.ok ? check : { ok: false, message: `${a.count} count of ${all.length}: ${check.message}` },
+    actual: count,
+  };
+}
+
 export function evaluateAssertion(
   a: Assertion,
   stepId: string,
   res: StepResponse,
   config: ImplementationConfig,
+  steps?: Map<string, StepResponse>,
 ): AssertionResult {
   const base: AssertionResult = {
     id: a.id,
@@ -230,15 +343,15 @@ export function evaluateAssertion(
     let check: Check;
     switch (a.target) {
       case "httpStatus":
-        check = evaluateExpectation(res.status, resolveExpectation(a, res)!);
+        check = evaluateExpectation(res.status, resolveExpectation(a, res, steps)!);
         base.expected = a.expect;
         base.actual = res.status;
         break;
       case "header":
-        check = checkHeader(a, res, config);
+        check = checkHeader(a, res, config, steps);
         break;
       case "body":
-        check = checkBody(a, res, config);
+        check = checkBody(a, res, config, steps);
         break;
       case "onchain": {
         if (a.measure !== "balanceDelta") {
@@ -252,9 +365,16 @@ export function evaluateAssertion(
           throw new NotEvaluable(`no balance was read for ${a.account}`);
         }
         const delta = (BigInt(after) - BigInt(before)).toString();
-        check = evaluateExpectation(delta, resolveExpectation(a, res)!);
+        check = evaluateExpectation(delta, resolveExpectation(a, res, steps)!);
         base.expected = a.expect;
         base.actual = delta;
+        break;
+      }
+      case "responses": {
+        const counted = checkResponses(a, res, config, steps);
+        check = counted.check;
+        base.expected = a.expect;
+        base.actual = counted.actual;
         break;
       }
     }

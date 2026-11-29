@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "CLI-02",
+  "title": "Client passes through server extension data",
+  "role": "client",
+  "specArea": "extensions",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L143-L150",
+  "severity": "medium",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155"],
+  "input": {
+    "scenario": "The suite's 402 advertises an extension the client has never heard of, with nested info. The client is run once and its PaymentPayload is inspected.",
+    "setup": { "chain": "none" },
+    "steps": [
+      {
+        "id": "with-extension",
+        "payment": { "mode": "none" },
+        "serve": {
+          "extensions": {
+            "conformance-probe": {
+              "info": { "marker": "x402-conformance-cli-02", "nested": { "list": [1, 2, 3], "flag": true } },
+              "schema": { "type": "object", "properties": { "marker": { "type": "string" } } }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "expectedBehavior": "The client echoes the extension in PaymentPayload.extensions. Per the spec it must include at least the info it received; it may add to it but not delete or overwrite anything, so the check is a superset, not equality.",
+  "assertions": [
+    {
+      "id": "payment-sent",
+      "target": "header",
+      "name": "PAYMENT-SIGNATURE",
+      "present": true,
+      "description": "The client pays despite the unknown extension."
+    },
+    {
+      "id": "info-echoed",
+      "target": "header",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/extensions/conformance-probe/info",
+      "description": "The extension info comes back with every field and nested value intact.",
+      "expect": {
+        "includes": { "marker": "x402-conformance-cli-02", "nested": { "list": [1, 2, 3], "flag": true } }
+      }
+    },
+    {
+      "id": "schema-echoed",
+      "target": "header",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/extensions/conformance-probe/schema",
+      "level": "should",
+      "description": "The extension schema comes back too.",
+      "expect": { "includes": { "type": "object" } }
+    }
+  ]
+}

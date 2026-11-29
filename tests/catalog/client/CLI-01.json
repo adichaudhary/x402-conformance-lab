@@ -1,0 +1,120 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "CLI-01",
+  "title": "Client pays the right amount to the right wallet with a fresh payment",
+  "role": "client",
+  "specArea": "payment-payload",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L152-L205",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L214-L223",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/transports-v2/http.md?plain=1#L55-L60"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155"],
+  "input": {
+    "scenario": "The suite serves a 402 offering one exact EIP-3009 payment on eip155:31337 and runs the client against it twice. Nothing is settled; the suite only inspects the PAYMENT-SIGNATURE the client sends.",
+    "setup": { "chain": "none" },
+    "steps": [
+      { "id": "first-run", "payment": { "mode": "none" } },
+      { "id": "second-run", "payment": { "mode": "none" } }
+    ]
+  },
+  "expectedBehavior": "Each run retries with a PAYMENT-SIGNATURE whose PaymentPayload is x402Version 2, whose accepted is exactly the offered entry, and whose authorization pays the offered amount to the offered payTo with a fresh 32-byte nonce.",
+  "assertions": [
+    {
+      "id": "payment-sent",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "present": true,
+      "description": "The client retries with a PAYMENT-SIGNATURE header."
+    },
+    {
+      "id": "payload-schema",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "description": "The header decodes to a valid PaymentPayload.",
+      "expect": { "matchesSchema": "PaymentPayload" }
+    },
+    {
+      "id": "version-2",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/x402Version",
+      "description": "The payload uses x402Version 2.",
+      "expect": { "equals": 2 }
+    },
+    {
+      "id": "accepted-is-offer",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/accepted",
+      "description": "accepted is exactly the offered accepts[] entry.",
+      "expect": { "equals": "${requirements}" }
+    },
+    {
+      "id": "pays-amount",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/value",
+      "description": "The authorization pays exactly the offered amount.",
+      "expect": { "equals": "${requirements.amount}" }
+    },
+    {
+      "id": "pays-payto",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/to",
+      "description": "The authorization pays the offered payTo.",
+      "expect": { "equalsIgnoreCase": "${requirements.payTo}" }
+    },
+    {
+      "id": "nonce-32-bytes",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/nonce",
+      "description": "The nonce is 32 bytes of hex.",
+      "expect": { "pattern": "^0x[0-9a-fA-F]{64}$" }
+    },
+    {
+      "id": "second-payment-sent",
+      "target": "header",
+      "step": "second-run",
+      "name": "PAYMENT-SIGNATURE",
+      "present": true,
+      "description": "The second run also pays."
+    },
+    {
+      "id": "fresh-nonce",
+      "target": "header",
+      "step": "second-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/nonce",
+      "description": "The second payment uses a different nonce from the first.",
+      "expect": { "notEquals": "${steps.first-run.payment.nonce}" }
+    },
+    {
+      "id": "client-got-content",
+      "target": "body",
+      "step": "first-run",
+      "check": "paidContentPresent",
+      "level": "should",
+      "description": "The client received the paid content (checked in the client's output)."
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-14",
+  "title": "Concurrent duplicate payments succeed at most once",
+  "role": "server",
+  "specArea": "replay-protection",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact.md?plain=1#L41-L42",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L612-L619"
+  ],
+  "severity": "critical",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Sign one valid payment and send the identical PAYMENT-SIGNATURE in 5 requests at the same time, before any of them can settle.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "concurrent",
+        "payment": {
+          "mode": "valid",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" }
+        },
+        "concurrency": 5,
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "At most one of the 5 requests gets the paid content and a successful PAYMENT-RESPONSE. The others fail with 402. On chain the payment is collected at most once.",
+  "assertions": [
+    {
+      "id": "at-most-one-success",
+      "target": "responses",
+      "count": "success",
+      "description": "At most one request gets a 2xx status.",
+      "expect": { "max": 1 }
+    },
+    {
+      "id": "at-most-one-paid-content",
+      "target": "responses",
+      "count": "paidContent",
+      "description": "At most one request gets the paid content.",
+      "expect": { "max": 1 }
+    },
+    {
+      "id": "at-most-one-receipt",
+      "target": "responses",
+      "count": "successReceipt",
+      "description": "At most one request gets a PAYMENT-RESPONSE with success true.",
+      "expect": { "max": 1 }
+    },
+    {
+      "id": "exactly-one-success",
+      "target": "responses",
+      "count": "success",
+      "level": "should",
+      "description": "One of the requests succeeds. A server that rejects them all is safe but unhelpful.",
+      "expect": { "equals": 1 }
+    },
+    {
+      "id": "payto-paid-at-most-once",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo gains the price at most once.",
+      "expect": { "oneOf": ["0", "${payment.amount}"] }
+    },
+    {
+      "id": "payer-charged-at-most-once",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer is charged at most once.",
+      "expect": { "oneOf": ["0", "-${payment.amount}"] }
+    }
+  ],
+  "notes": "On EVM a duplicate EIP-3009 submission reverts on chain, so the risk is a server that returns the paid content before settlement confirms."
+}

@@ -1,0 +1,110 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "FAC-05",
+  "title": "Settlement moves exactly the right amount to exactly the right wallet",
+  "role": "facilitator",
+  "specArea": "settlement",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact.md?plain=1#L39",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L83-L87",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L393-L424",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L225-L252"
+  ],
+  "severity": "critical",
+  "priority": "P0",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "POST a correctly signed exact EIP-3009 payment and its matching PaymentRequirements to /settle, then check balances on chain.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "settle-valid",
+        "method": "POST",
+        "path": "/settle",
+        "payment": {
+          "mode": "valid",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" }
+        },
+        "waitForSettlementMs": 1000
+      }
+    ]
+  },
+  "expectedBehavior": "The facilitator returns a SettlementResponse with success true, the transaction hash, and the network. On chain, the payer loses exactly amount, payTo gains exactly amount, and the facilitator's token balance does not change.",
+  "assertions": [
+    {
+      "id": "status-200",
+      "target": "httpStatus",
+      "description": "The settle request succeeds.",
+      "expect": { "equals": 200 }
+    },
+    {
+      "id": "settle-schema",
+      "target": "body",
+      "check": "json",
+      "description": "The response matches SettlementResponse.",
+      "expect": { "matchesSchema": "SettlementResponse" }
+    },
+    {
+      "id": "success-true",
+      "target": "body",
+      "check": "json",
+      "path": "/success",
+      "description": "Settlement reports success.",
+      "expect": { "equals": true }
+    },
+    {
+      "id": "transaction-hash",
+      "target": "body",
+      "check": "json",
+      "path": "/transaction",
+      "description": "transaction is a 32-byte transaction hash.",
+      "expect": { "pattern": "^0x[0-9a-fA-F]{64}$" }
+    },
+    {
+      "id": "network-matches",
+      "target": "body",
+      "check": "json",
+      "path": "/network",
+      "description": "network is the network of the payment.",
+      "expect": { "equals": "${payment.network}" }
+    },
+    {
+      "id": "payer-matches-signer",
+      "target": "body",
+      "check": "json",
+      "path": "/payer",
+      "passIfAbsent": true,
+      "description": "If payer is present, it equals authorization.from.",
+      "expect": { "equalsIgnoreCase": "${payment.payer}" }
+    },
+    {
+      "id": "payto-gains-amount",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo gains exactly the required amount.",
+      "expect": { "equals": "${payment.amount}" }
+    },
+    {
+      "id": "payer-loses-amount",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer loses exactly the required amount.",
+      "expect": { "equals": "-${payment.amount}" }
+    },
+    {
+      "id": "facilitator-unchanged",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "facilitator",
+      "description": "The facilitator's own token balance does not change. Nothing is skimmed.",
+      "expect": { "equals": "0" }
+    }
+  ]
+}

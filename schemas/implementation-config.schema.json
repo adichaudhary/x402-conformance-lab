@@ -96,12 +96,45 @@
       "minimum": 100,
       "default": 10000
     },
+    "facilitatorAddress": {
+      "description": "Address the facilitator settles from. Lets on-chain assertions name the 'facilitator' account.",
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "mockFacilitator": {
+      "description": "The suite's mock facilitator (src/mocks/facilitator) this server is pointed at. When set, the runner scripts it before each test or step that has a mockFacilitator script, and resets it afterwards.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["controlUrl"],
+      "properties": {
+        "controlUrl": { "type": "string", "format": "uri", "pattern": "^https?://" }
+      }
+    },
+    "client": {
+      "description": "How to run the client under test (clients only). The runner serves the paid resource at url, then runs command once per step with X402_RESOURCE_URL set to it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": {
+          "description": "Program and arguments. A first element of \"node\" runs with the same Node.js binary as the suite.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "timeoutMs": { "type": "integer", "minimum": 1000, "default": 30000 }
+      }
+    },
     "notes": { "type": "string" }
   },
   "allOf": [
     {
       "if": { "properties": { "role": { "const": "server" } } },
       "then": { "required": ["resource"] }
+    },
+    {
+      "if": { "properties": { "role": { "const": "client" } } },
+      "then": { "required": ["client"] }
     }
   ]
 }

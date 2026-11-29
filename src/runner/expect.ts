@@ -16,6 +16,21 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/**
+ * Deep subset: every key of `expected` must exist in `actual` with an included
+ * value. Arrays and scalars must be deep-equal. Extra keys in `actual` are fine.
+ */
+export function deepIncludes(actual: unknown, expected: unknown): boolean {
+  if (expected === null || typeof expected !== "object" || Array.isArray(expected)) {
+    return deepEqual(actual, expected);
+  }
+  if (actual === null || typeof actual !== "object" || Array.isArray(actual)) return false;
+  return Object.entries(expected as Record<string, unknown>).every(
+    ([key, value]) =>
+      key in (actual as object) && deepIncludes((actual as Record<string, unknown>)[key], value),
+  );
+}
+
 /** RFC 6901 JSON Pointer lookup. Returns { found: false } if any segment is missing. */
 export function getPointer(value: unknown, pointer: string): { found: boolean; value?: unknown } {
   if (pointer === "") return { found: true, value };
@@ -75,6 +90,9 @@ export function evaluateExpectation(actual: unknown, expect: Expectation, ctx?: 
   }
   if ("equals" in expect && !deepEqual(actual, expect.equals)) {
     failures.push(`expected ${show(expect.equals)}, got ${show(actual)}`);
+  }
+  if ("includes" in expect && !deepIncludes(actual, expect.includes)) {
+    failures.push(`expected to include ${show(expect.includes)}, got ${show(actual)}`);
   }
   if (
     expect.equalsIgnoreCase !== undefined &&
