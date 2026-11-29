@@ -2,11 +2,13 @@
 import { Command, Option } from "commander";
 import { join } from "node:path";
 import { writeJsonReport } from "../report/json.js";
-import { formatTextReport } from "../report/text.js";
+import { colorWanted, createStyle } from "../report/style.js";
+import { formatHeader, formatSummary } from "../report/text.js";
 import { loadCatalog } from "../runner/catalog.js";
 import { ConfigError, loadConfig } from "../runner/config.js";
 import { runTests } from "../runner/run.js";
 import { SPEC_COMMIT, SUITE_VERSION } from "../version.js";
+import { createProgress, formatBanner } from "./ui.js";
 
 // Exit codes: 0 = no failures, 1 = at least one non-advisory FAIL, 2 = setup problem or ERROR result.
 const EXIT_FAIL = 1;
@@ -53,8 +55,39 @@ program
       tests = catalog.tests.filter((t) => wanted.includes(t.id));
     }
 
-    const report = await runTests(tests, config);
-    console.log(formatTextReport(report));
+    const style = createStyle(colorWanted(process.stdout));
+    if (process.stdout.isTTY) {
+      console.log(
+        formatBanner(
+          {
+            suiteVersion: SUITE_VERSION,
+            specCommit: SPEC_COMMIT,
+            name: config.name,
+            role: config.role,
+            url: config.url,
+            testCount: tests.length,
+          },
+          style,
+        ),
+      );
+    } else {
+      const header = formatHeader({
+        suiteVersion: SUITE_VERSION,
+        specCommit: SPEC_COMMIT,
+        implementation: { name: config.name, role: config.role, url: config.url },
+      });
+      console.log(header.join("\n"));
+    }
+    console.log("");
+
+    const progress = createProgress(process.stdout, style);
+    let report;
+    try {
+      report = await runTests(tests, config, undefined, progress);
+    } finally {
+      progress.stop();
+    }
+    console.log("\n" + formatSummary(report.summary, style));
 
     if (opts.json) {
       const stamp = report.startedAt.replace(/[:.]/g, "-");

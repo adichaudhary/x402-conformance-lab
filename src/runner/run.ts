@@ -410,14 +410,26 @@ export async function runTest(
   return done({ status: "PASS", assertions, ...(warnings.length > 0 ? { warnings } : {}) });
 }
 
+/** Called around each test so a caller can show progress while the suite runs. */
+export interface RunHooks {
+  onTestStart?: (def: TestDefinition, index: number, total: number) => void;
+  onTestEnd?: (result: TestResult, index: number, total: number) => void;
+}
+
 export async function runTests(
   tests: TestDefinition[],
   config: ImplementationConfig,
   deps?: RunnerDeps,
+  hooks?: RunHooks,
 ): Promise<Report> {
   const startedAt = new Date().toISOString();
   const results: TestResult[] = [];
-  for (const t of tests) results.push(await runTest(t, config, deps));
+  for (const [i, t] of tests.entries()) {
+    hooks?.onTestStart?.(t, i, tests.length);
+    const result = await runTest(t, config, deps);
+    results.push(result);
+    hooks?.onTestEnd?.(result, i, tests.length);
+  }
   const count = (pred: (r: TestResult) => boolean) => results.filter(pred).length;
   return {
     suiteVersion: SUITE_VERSION,
