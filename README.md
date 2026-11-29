@@ -4,7 +4,7 @@ An open-source conformance suite for [x402](https://github.com/x402-foundation/x
 
 Point it at your x402 server, client, or facilitator, and it tells you where your implementation breaks the V2 spec. The focus is on failure cases like underpayment, replayed payments, expired signatures, and failed settlement. Those are the cases where someone loses funds or gets paid data for free.
 
-> **Status:** Phase 0 (research and setup). The test format is locked and the spec version is pinned. 3 of 30 tests are fully defined, and SRV-01 runs end to end from the CLI. Alpha is planned for week 10 of the semester.
+> **Status:** Alpha in progress. All 16 P0 tests are defined, plus 5 of the 11 P1 tests (21 of 30 in total). CI runs every role on a local Anvil chain against the official TypeScript server, facilitator, and client. Alpha is planned for December 10.
 
 ## Why
 
@@ -74,6 +74,16 @@ JSON report: reports/local-mock-server-<timestamp>.json
 
 The JSON report matches [`schemas/report.schema.json`](schemas/report.schema.json). Exit code is 0 with no failures, 1 with at least one non-advisory FAIL, and 2 for setup problems or ERROR results.
 
+### Run every test on the local chain
+
+Paid tests need Anvil. With [Foundry](https://book.getfoundry.sh/getting-started/installation) installed:
+
+```bash
+npm run stack:local        # Anvil + TestUSDC + facilitator + mock facilitator + official server, then all roles
+```
+
+See [docs/LOCAL_CHAIN.md](docs/LOCAL_CHAIN.md) for what it starts and how to run the pieces by hand.
+
 ### Test your own implementation
 
 Copy a file from `configs/implementations/`, point `url` and `resource.path` at your server, set `paidContentMarker` to a string that only appears in the paid response, and list your `features`. The config is validated against [`schemas/implementation-config.schema.json`](schemas/implementation-config.schema.json). Wallet keys are read from the environment variables named in `wallet.privateKeyEnv` (and optional `wallet.otherPrivateKeyEnv` for wrong-signer tests), never stored in the config. Facilitator payment tests also need a concrete `facilitator.paymentRequirements` fixture so the runner can build signed `/verify` and `/settle` bodies.
@@ -88,7 +98,9 @@ Once published to npm: `npx x402-conformance run --config ./my-implementation.js
 src/cli                CLI entry point (commander)
 src/runner             Loads the catalog, runs tests, evaluates assertions
 src/mocks/server       Mock resource server (for testing clients)
-src/mocks/facilitator  Mock facilitator (for testing servers)
+src/mocks/facilitator  Mock facilitator (for testing servers): passes through, or injects faults
+src/facilitator        Verifying facilitator for the local chain
+implementations/       The official server and client, set up for the local chain
 src/report             Human-readable and JSON reports
 tests/catalog/         Test definitions, one JSON file per test
 tests/unit/            Unit tests for the suite itself (vitest)

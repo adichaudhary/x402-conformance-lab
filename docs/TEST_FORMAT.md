@@ -57,11 +57,11 @@ Flags are namespaced strings. Current ones:
 
 `setup.facilitator` says which facilitator the server under test talks to:
 
-- `mock`: our mock facilitator, returning the responses in `setup.mockFacilitator`. Use it to inject faults (invalid, settle failure, timeout).
+- `mock`: our mock facilitator (`src/mocks/facilitator`), returning the responses in `setup.mockFacilitator`. Use it to inject faults (invalid, settle failure, timeout). Each of `verify`, `settle` and `supported` takes `status` and `body`, an optional `delayMs`, and a `behavior`: `respond` (the default), `timeout` (hold for `delayMs`, default 60 s, then drop the connection) or `connection-refused` (drop the connection). An endpoint you don't script passes through to the real facilitator behind the mock. A step's own `mockFacilitator` overrides the test-level one for that step. The runner scripts the mock when the config has `mockFacilitator.controlUrl` and resets it after the test.
 - `verifying`: a facilitator that really verifies and settles on the local chain.
 - `implementation`: whatever the implementation already uses.
 
-Each step is one HTTP request (or `concurrency` identical requests sent at once). `payment.mode` controls the `PAYMENT-SIGNATURE` header:
+Each step is one HTTP request (or `concurrency` identical requests sent at once, all carrying the same signed payment). `timeoutMs` overrides the config's request timeout for one step. With `allowNoResponse: true`, a timeout or dropped connection is recorded as a response with status 0 and an empty body instead of an ERROR. Use it where the implementation may reasonably hang. `payment.mode` controls the `PAYMENT-SIGNATURE` header:
 
 | Mode       | Header sent                                           |
 | ---------- | ----------------------------------------------------- |
@@ -71,11 +71,15 @@ Each step is one HTTP request (or `concurrency` identical requests sent at once)
 | `raw`      | `rawHeader`, exactly as written (for malformed input) |
 | `replay`   | The exact header from step `replayOf`                 |
 
-A modification is `{ "path": <JSON Pointer into the PaymentPayload>, "op": "set" | "delete" | "add" | "subtract", "value": ... }`. `add` and `subtract` do integer math on atomic-unit strings. `signing` decides whether the signature is computed after the modifications (`after-modifications`, the default, gives a valid signature over bad values) or before (`before-modifications`, gives a broken signature).
+A modification is `{ "path": <JSON Pointer into the PaymentPayload>, "op": "set" | "delete" | "add" | "subtract", "value": ... }`. `add` and `subtract` do integer math on atomic-unit strings. String values may use `${now}`, `${now-N}`, `${now+N}` (Unix seconds), `${wallet.other}` (the address of `wallet.otherPrivateKeyEnv`), and `${requirements.<field>}` (a field of the selected `accepts[]` entry). `signing` decides whether the signature is computed after the modifications (`after-modifications`, the default, gives a valid signature over bad values) or before (`before-modifications`, gives a broken signature).
 
 `signatureVariant` defaults to `valid`. `flip-byte` corrupts one byte after signing. `different-key` signs with the key named by `wallet.otherPrivateKeyEnv` while leaving `authorization.from` set to the normal payer. The latter isolates the signer-recovery check from other authorization checks.
 
-For facilitator `valid` and `modified` steps, the runner sends the signed payload in the standard `/verify` or `/settle` JSON request body instead of a `PAYMENT-SIGNATURE` header. The implementation config supplies the fixture under `facilitator.paymentRequirements`.
+For facilitator `valid`, `modified` and `replay` steps, the runner sends the signed payload in the standard `/verify` or `/settle` JSON request body instead of a `PAYMENT-SIGNATURE` header. The implementation config supplies the fixture under `facilitator.paymentRequirements`.
+
+### Client tests
+
+For a client, the suite plays the resource server. Each step is one run of the client: the runner serves a 402 at the config's `url` and `resource.path`, runs `client.command` with `X402_RESOURCE_URL` set, and records the request the client retries with. `payment.mode` is `none`. `serve.accepts` replaces the default offer (one exact EIP-3009 payment on `eip155:31337`), and `serve.extensions` adds an `extensions` object to the 402. Assertions then read the client's request. `header` assertions see the headers it sent, `body` is the client's stdout, and `httpStatus` is its exit code. Nothing is settled.
 
 ## Assertions
 
@@ -85,16 +89,17 @@ Every assertion has `id`, `target`, `description`, and optionally:
 - `level`: `must` (default) or `should`. A failed `should` is a warning. Use it for status codes the spec recommends, or where the spec is unclear.
 - `precondition`: if `true` and it fails, the test result is ERROR, not FAIL. Use it when an earlier step has to succeed for the test to mean anything.
 
-There are four targets:
+There are five targets:
 
-| `target`     | Extra fields                                                                       | Checks                                                                                                                                                                                            |
-| ------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `httpStatus` | `expect`                                                                           | The response status code                                                                                                                                                                          |
-| `header`     | `name`, `present`, `decode`, `path`, `match`, `itemPath`, `expect`, `passIfAbsent` | A response header. `decode: "base64json"` decodes x402 headers. `path` is a JSON Pointer into the decoded value. `match` plus `itemPath` checks that pointer on every array element that matches. |
-| `body`       | `check`, `path`, `expect`, `passIfAbsent`                                          | Paid-content checks use the configured marker. `json` compares JSON at `path`. `configuredKinds` and `allKindsV2` check `/supported`.                                                             |
-| `onchain`    | `measure`, `account`, `asset`, `expect`                                            | `balanceDelta` is the change in `account`'s token balance across the step. `account` is `payer`, `payTo`, `facilitator`, or an address.                                                           |
+| `target`     | Extra fields                                                                       | Checks                                                                                                                                                                                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `httpStatus` | `expect`                                                                           | The response status code                                                                                                                                                                                                                                                        |
+| `header`     | `name`, `present`, `decode`, `path`, `match`, `itemPath`, `expect`, `passIfAbsent` | A response header. `decode: "base64json"` decodes x402 headers. `path` is a JSON Pointer into the decoded value. `match` plus `itemPath` checks that pointer on every array element that matches.                                                                               |
+| `body`       | `check`, `path`, `expect`, `passIfAbsent`                                          | Paid-content checks use the configured marker. `json` compares JSON at `path`. `configuredKinds` and `allKindsV2` check `/supported`. `challenge` checks that a 402 offers a non-empty `accepts[]` in `PAYMENT-REQUIRED` or the JSON body, and that the two agree when both do. |
+| `onchain`    | `measure`, `account`, `asset`, `expect`                                            | `balanceDelta` is the change in `account`'s token balance across the step. `account` is `payer`, `payTo`, `facilitator` (needs `facilitatorAddress` in the config), or an address.                                                                                              |
+| `responses`  | `count`, `expect`                                                                  | Counts across every response of a concurrent step: `success` (2xx), `paidContent`, or `successReceipt` (`PAYMENT-RESPONSE` with `success: true`). For example `{ "max": 1 }` for "at most once".                                                                                |
 
-`expect` takes one or more of `equals`, `equalsIgnoreCase`, `notEquals`, `oneOf`, `notOneOf`, `min`, `max`, `pattern`, `matchesSchema`. All of them must hold. Expected strings may use `${payment.payer}`, `${payment.network}`, or `${payment.amount}`; the runner resolves them from the payment sent in that step. This lets balance and receipt assertions compare against the selected requirement without hard-coding one implementation's values.
+`expect` takes one or more of `equals`, `equalsIgnoreCase`, `notEquals`, `oneOf`, `notOneOf`, `min`, `max`, `pattern`, `matchesSchema`, `includes`. All of them must hold. `includes` is a deep subset check: every key it lists must be present with an equal value, and extra keys are fine. Expected strings may use `${payment.payer}`, `${payment.network}`, `${payment.amount}`, `${payment.nonce}` (client tests), `${requirements.<field>}`, and `${steps.<step-id>.payment.<field>}`; the runner resolves them from the payment and requirement of that step. `"${requirements}"` on its own stands for the whole requirement object. This lets balance and receipt assertions compare against the selected requirement without hard-coding one implementation's values.
 
 `match` on a header assertion selects objects inside the array at `path`. Each selected object must satisfy `expect` at `itemPath`. An empty `match` selects every object. Objects that do not match are skipped, and an array with no matches passes. `expect.supportedNetwork: true` requires the value to be a network the config lists in a `network:*` feature (`network:eip155` covers any eip155 chain); a config with no network features gives ERROR. `match.defaultAssetTransferMethod` is used when `extra.assetTransferMethod` is omitted.
 
