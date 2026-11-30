@@ -107,22 +107,40 @@ jobs:
           path: reports/official-typescript-hono.json
 
   local-chain:
-    name: official TypeScript server, facilitator, and client (local chain)
+    name: official TypeScript, Python, and Go implementations (local chain)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: x402-foundation/x402
+          ref: ${{ env.X402_SPEC_COMMIT }}
+          path: upstream
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/go/go.mod
+          cache: false
+
       - uses: foundry-rs/foundry-toolchain@v1
 
       - run: npm ci
 
+      - name: Install the official Python SDK at the pinned commit
+        run: pip install -e "upstream/python/x402[fastapi,evm]" uvicorn
+
       - name: Run the suite on Anvil
-        run: npm run stack:local -- reports/local-chain
+        run: WITH_PYTHON=1 WITH_GO=1 npm run stack:local -- reports/local-chain
 
       - uses: actions/upload-artifact@v7
         if: always()

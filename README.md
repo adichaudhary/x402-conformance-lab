@@ -4,7 +4,7 @@ An open-source conformance suite for [x402](https://github.com/x402-foundation/x
 
 Point it at your x402 server, client, or facilitator, and it tells you where your implementation breaks the V2 spec. The focus is on failure cases like underpayment, replayed payments, expired signatures, and failed settlement. Those are the cases where someone loses funds or gets paid data for free.
 
-> **Status:** Alpha in progress. All 16 P0 and all 11 P1 tests are defined (27 of 30 in total). Only the 3 optional P2 tests remain. CI runs every role on a local Anvil chain against the official TypeScript server, facilitator, and client. Alpha is planned for December 10.
+> **Status:** Alpha (`v0.1.0-alpha.1`). 27 of the 30 planned tests are done: all 16 P0 and all 11 P1. Only the 3 optional P2 tests remain. Every test runs in CI on a local Anvil chain against the official TypeScript server, facilitator, and client, and the official Python and Go servers. Results: [docs/RESULTS.md](docs/RESULTS.md).
 
 ## Why
 
@@ -62,7 +62,7 @@ npm run cli -- run --config configs/implementations/local-mock-server.json --tes
 Output:
 
 ```
-x402 conformance 0.0.1  (spec e95b066)
+x402 conformance 0.1.0-alpha.1  (spec e95b066)
 Implementation: local-mock-server (server) at http://localhost:4402
 
 ✓ SRV-01  PASS            Unpaid request returns 402 with payment requirements  [high, 52ms]
@@ -85,6 +85,8 @@ npm run stack:local        # Anvil + TestUSDC + facilitator + mock facilitator +
 See [docs/LOCAL_CHAIN.md](docs/LOCAL_CHAIN.md) for what it starts and how to run the pieces by hand.
 
 ### Test your own implementation
+
+To try it against a live server without spending anything, start from [`configs/implementations/example-production-server.json`](configs/implementations/example-production-server.json). With no wallet and no local chain, only SRV-01, SRV-02 and SRV-04 run. They send unpaid and malformed requests and never sign or move money.
 
 Copy a file from `configs/implementations/`, point `url` and `resource.path` at your server, set `paidContentMarker` to a string that only appears in the paid response, and list your `features`. The config is validated against [`schemas/implementation-config.schema.json`](schemas/implementation-config.schema.json). Wallet keys are read from the environment variables named in `wallet.privateKeyEnv` (and optional `wallet.otherPrivateKeyEnv` for wrong-signer tests), never stored in the config. Facilitator payment tests also need a concrete `facilitator.paymentRequirements` fixture so the runner can build signed `/verify` and `/settle` bodies.
 

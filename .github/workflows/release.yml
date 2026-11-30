@@ -1,7 +1,9 @@
 name: Release
 
-# Push a tag like v0.1.0 to publish. The tag must match package.json "version".
-# Needs the repository secret NPM_TOKEN (an npm automation token).
+# Push a tag like v0.1.0 (or v0.1.0-alpha.1) to publish. The tag must match package.json "version".
+# Always creates a GitHub release (a prerelease when the version has a "-suffix").
+# Publishes to npm only when the repository secret NPM_TOKEN (an npm automation token) is set,
+# under the dist-tag "alpha", "beta" or "next" for prereleases and "latest" otherwise.
 
 on:
   push:
@@ -36,11 +38,28 @@ jobs:
       - run: npm run build
 
       - name: Publish to npm
-        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::NPM_TOKEN is not set, so the package is not published to npm."
+            exit 0
+          fi
+          case "$GITHUB_REF_NAME" in
+            *-alpha*) tag=alpha ;;
+            *-beta*) tag=beta ;;
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          npm publish --provenance --access public --tag "$tag"
 
       - name: Create GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          notes=""
+          [ -f "docs/releases/$GITHUB_REF_NAME.md" ] && notes="--notes-file docs/releases/$GITHUB_REF_NAME.md"
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" $pre $notes --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

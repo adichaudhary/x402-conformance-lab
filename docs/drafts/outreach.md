@@ -87,3 +87,29 @@ Hi. We're a Purdue team building an open-source conformance suite for x402 V2. C
 The suite sends test payments on a testnet and checks /supported, /verify, and /settle against the spec. That includes failure formats, unsupported networks, and replayed settlements.
 
 Would you be willing to let us run the alpha against your test endpoint and tell us where our tests are wrong? You'd see results privately first, we'd flag any failure before publishing, and you'd get credit in the grid. Repo: [link]
+
+---
+
+## Alpha: reply to GenTech Labs and minia2auk (comment on x402-foundation/x402#4145)
+
+Not sent yet.
+
+Thanks @ProtoJay4789 and @minia2auk. Your answers changed the suite, so here's what we did with them, plus the alpha.
+
+**Alpha:** [v0.1.0-alpha.1](https://github.com/adichaudhary/x402-conformance-lab/releases/tag/v0.1.0-alpha.1). It has 27 tests across servers, facilitators, and clients, and all of them pass against the official TypeScript server, facilitator, and client. The official Python and Go servers also run every server test in CI. Results grid: [docs/RESULTS.md](https://github.com/adichaudhary/x402-conformance-lab/blob/main/docs/RESULTS.md).
+
+**What came from this thread:**
+
+- 400 vs 402 for a malformed payment or an unknown `x402Version` is now a should-level check. It shows as a warning, not a failure. Your data plus the 160-route sample made it clear that 402 is what servers actually do, and the spec question stays open.
+- Overpayment (SRV-07) is advisory, because `scheme_exact_evm.md` says "meet" while the error list says "exactly". A server that accepts more doesn't fail.
+- SRV-01 now checks that a 402 is a real challenge. It needs `PAYMENT-REQUIRED` or a body with `accepts[]`, and when both are present, the body must match the header field for field (should-level). That's minia2auk's first suggestion.
+- Still to add: charge-then-redirect (a trailing-slash URL that settles and then returns a 307 with no content), and a garbage header burning replay state before a valid payment.
+
+**Running it against your gateway:** `configs/implementations/example-production-server.json` is a template that's safe for production. With no wallet and no local chain, only SRV-01, SRV-02 and SRV-04 run. They send unpaid and malformed requests, and never sign or move money.
+
+```
+git clone https://github.com/adichaudhary/x402-conformance-lab && cd x402-conformance-lab && npm install
+npm run cli -- run --config my-gateway.json
+```
+
+If you run it, we'd like to see the report (or just what looked wrong). You'll see your results before anything is published, and you get credit in the grid. Or, if you're OK with it, we can run those three tests against your public routes ourselves and send you the report first.

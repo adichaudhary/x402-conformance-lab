@@ -7,6 +7,11 @@
 # then the suite against the server, the facilitator, and the official client.
 #
 # Needs Foundry (anvil, forge, cast) and npm ci. Usage: npm run stack:local [-- <report-dir>]
+#
+# Optional, both need x402-foundation/x402 checked out in upstream/ at the pinned commit:
+#   WITH_PYTHON=1  also start the official Python FastAPI server (:4031). Needs
+#                  pip install -e "upstream/python/x402[fastapi,evm]" uvicorn
+#   WITH_GO=1      also build and start the official Go Gin server (:4041). Needs Go.
 # Implementation FAILs are results, not errors: this script only fails when our
 # setup is broken (a service didn't start, a report is missing, or a test ERRORed).
 set -euo pipefail
@@ -66,17 +71,34 @@ FACILITATOR_URL=http://localhost:4023 npx tsx implementations/official-typescrip
 pids+=($!)
 wait_for http://localhost:4021/health "official @x402/hono server"
 
-for cfg in official-typescript-hono-local local-facilitator official-typescript-fetch-client; do
+configs=(official-typescript-hono-local local-facilitator official-typescript-fetch-client)
+
+if [ "${WITH_PYTHON:-}" = 1 ]; then
+  FACILITATOR_URL=http://localhost:4023 PORT=4031 python implementations/official-python-fastapi/server.py > "$LOGS/official-python.log" 2>&1 &
+  pids+=($!)
+  wait_for http://localhost:4031/health "official Python FastAPI server"
+  configs+=(official-python-fastapi-local)
+fi
+
+if [ "${WITH_GO:-}" = 1 ]; then
+  (cd implementations/official-go-gin && go mod tidy && go build -o "$OLDPWD/$LOGS/official-go-gin" .)
+  FACILITATOR_URL=http://localhost:4023 PORT=4041 "$LOGS/official-go-gin" > "$LOGS/official-go.log" 2>&1 &
+  pids+=($!)
+  wait_for http://localhost:4041/health "official Go Gin server"
+  configs+=(official-go-gin-local)
+fi
+
+for cfg in "${configs[@]}"; do
   echo "::group::$cfg"
   npx tsx src/cli/index.ts run --config "configs/implementations/$cfg.json" --out "$OUT/$cfg.json" || true
   echo "::endgroup::"
 done
 
-node --input-type=module - "$OUT" <<'JS'
+node --input-type=module - "$OUT" "${configs[@]}" <<'JS'
 import { readFileSync } from "node:fs";
-const dir = process.argv[2];
+const [dir, ...names] = process.argv.slice(2);
 let broken = false;
-for (const name of ["official-typescript-hono-local", "local-facilitator", "official-typescript-fetch-client"]) {
+for (const name of names) {
   let report;
   try {
     report = JSON.parse(readFileSync(`${dir}/${name}.json`, "utf8"));

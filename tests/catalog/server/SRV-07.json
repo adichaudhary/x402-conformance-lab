@@ -12,7 +12,7 @@
   "severity": "high",
   "priority": "P1",
   "advisory": true,
-  "advisoryReason": "The core error list says the amount must exactly match, and the reference facilitator checks equality. But scheme_exact_evm.md says the authorization must meet (EIP-3009) or cover (Permit2) the amount, which reads like greater-or-equal. Open question 2 in docs/SPEC_AUDIT.md.",
+  "advisoryReason": "The core error list says the amount must exactly match, and the reference facilitator checks equality. But scheme_exact_evm.md says the authorization must meet (EIP-3009) or cover (Permit2) the amount, which reads like greater-or-equal. See item 4 in docs/SPEC_AUDIT.md.",
   "requires": ["scheme:exact", "network:eip155", "chain:local"],
   "input": {
     "scenario": "Pay 1 atomic unit more than the price, with a correctly signed EIP-3009 authorization. Two variants: the client claims the higher amount in accepted, or the client copies accepted unchanged and only signs for more.",
