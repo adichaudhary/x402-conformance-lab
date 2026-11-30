@@ -1,9 +1,11 @@
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
 import { spawn } from "node:child_process";
+import { getAddress, recoverTypedDataAddress, type Hex } from "viem";
 import type { StepResponse } from "./assertions.js";
 import type { ImplementationConfig } from "./config.js";
 import { decodeBase64Json } from "./expect.js";
+import { chainIdOf, EIP3009_TYPES } from "./payment.js";
 import { SetupError } from "./setup-error.js";
 import type { Step } from "./types.js";
 
@@ -151,8 +153,49 @@ export async function runClientStep(step: Step, config: ImplementationConfig): P
       (o) => o.network === accepted.network && o.scheme === accepted.scheme && o.asset === accepted.asset,
     );
     response.requirement = (offered ?? accepts[0]) as Record<string, unknown>;
+    response.payment.signer = await recoverSigner(response.requirement, auth, inner.signature);
   } else {
     response.requirement = accepts[0] as Record<string, unknown>;
   }
   return response;
+}
+
+/**
+ * Who signed the authorization, checked against the EIP-712 domain of the offer
+ * we made (not the one the client claims), so a wrong domain, chain or token
+ * recovers to some other address.
+ */
+async function recoverSigner(
+  offer: Record<string, unknown>,
+  auth: Record<string, unknown>,
+  signature: unknown,
+): Promise<string> {
+  const extra = (offer.extra ?? {}) as { name?: unknown; version?: unknown };
+  if (typeof signature !== "string") return "(no signature)";
+  if (typeof extra.name !== "string" || typeof extra.version !== "string") {
+    return "(the offer has no EIP-712 name and version)";
+  }
+  try {
+    return await recoverTypedDataAddress({
+      domain: {
+        name: extra.name,
+        version: extra.version,
+        chainId: chainIdOf(String(offer.network)),
+        verifyingContract: getAddress(String(offer.asset)),
+      },
+      types: EIP3009_TYPES,
+      primaryType: "TransferWithAuthorization",
+      message: {
+        from: getAddress(String(auth.from)),
+        to: getAddress(String(auth.to)),
+        value: BigInt(String(auth.value)),
+        validAfter: BigInt(String(auth.validAfter)),
+        validBefore: BigInt(String(auth.validBefore)),
+        nonce: auth.nonce as Hex,
+      },
+      signature: signature as Hex,
+    });
+  } catch {
+    return "(the signature does not recover)";
+  }
 }

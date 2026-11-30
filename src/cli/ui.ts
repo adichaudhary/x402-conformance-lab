@@ -46,25 +46,37 @@ const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "
 interface Out {
   write(chunk: string): unknown;
   isTTY?: boolean;
+  columns?: number;
 }
 
 /**
  * Prints each test's result as soon as it finishes. On a terminal it also shows a spinner with the
  * running test and how long it has taken, so a test that waits on a slow facilitator does not look stuck.
  */
-export function createProgress(out: Out, s: Style): RunHooks & { stop(): void } {
-  const live = out.isTTY === true;
+export function createProgress(
+  out: Out,
+  s: Style,
+  env: NodeJS.ProcessEnv = process.env,
+): RunHooks & { stop(): void } {
+  const live = out.isTTY === true && env.TERM !== "dumb";
   let timer: ReturnType<typeof setInterval> | undefined;
   let frame = 0;
-  let current = "";
+  let counter = "";
+  let id = "";
+  let title = "";
   let started = 0;
 
   const clear = () => {
     if (live) out.write("\r\x1b[2K");
   };
   const draw = () => {
-    const secs = ((Date.now() - started) / 1000).toFixed(1);
-    out.write(`\r\x1b[2K${s.cyan(FRAMES[frame++ % FRAMES.length]!)} ${current} ${s.dim(`${secs}s`)}`);
+    const secs = `${((Date.now() - started) / 1000).toFixed(1)}s`;
+    // Keep the line narrower than the terminal: a wrapped line leaves a copy behind on every redraw.
+    const width = Math.max(20, (out.columns ?? 80) - 1);
+    const room = width - (2 + counter.length + 1 + id.length + 1 + 1 + secs.length);
+    const shown = room <= 0 ? "" : title.length <= room ? title : `${title.slice(0, Math.max(0, room - 1))}…`;
+    const spinner = s.cyan(FRAMES[frame++ % FRAMES.length]!);
+    out.write(`\r\x1b[2K${spinner} ${s.dim(counter)} ${s.bold(id)} ${shown} ${s.dim(secs)}`);
   };
   const stop = () => {
     if (timer) clearInterval(timer);
@@ -75,7 +87,9 @@ export function createProgress(out: Out, s: Style): RunHooks & { stop(): void } 
   return {
     onTestStart(def, index, total) {
       if (!live) return;
-      current = `${s.dim(`[${index + 1}/${total}]`)} ${s.bold(def.id)} ${def.title}`;
+      counter = `[${index + 1}/${total}]`;
+      id = def.id;
+      title = def.title;
       started = Date.now();
       draw();
       timer = setInterval(draw, 80);

@@ -487,7 +487,8 @@
             "json",
             "configuredKinds",
             "allKindsV2",
-            "challenge"
+            "challenge",
+            "challengeBodyMatches"
           ]
         },
         "path": { "$ref": "#/$defs/jsonPointer" },

@@ -8,6 +8,7 @@ import {
   MOCK_PAID_CONTENT_MARKER,
   type MockServerFault,
 } from "../../src/mocks/server/app.js";
+import { createMockFacilitator } from "../../src/mocks/facilitator/app.js";
 import { validateReport } from "../../src/report/json.js";
 import { loadCatalog } from "../../src/runner/catalog.js";
 import { parseConfig } from "../../src/runner/config.js";
@@ -74,6 +75,7 @@ const assignedTests = Object.fromEntries(
   ]),
 ) as Record<AssignedServerTestId, (typeof catalog)[number]>;
 let server: ServerType | undefined;
+let mockFacilitator: ServerType | undefined;
 
 beforeAll(() => {
   process.env.X402_TEST_PRIVATE_KEY = PAYER_KEY;
@@ -83,6 +85,8 @@ beforeAll(() => {
 afterEach(() => {
   server?.close();
   server = undefined;
+  mockFacilitator?.close();
+  mockFacilitator = undefined;
 });
 
 function runnerDeps(balances: Map<string, bigint>): RunnerDeps {
@@ -102,8 +106,16 @@ async function runServerTest(testId: AssignedServerTestId, faults: MockServerFau
   const port = await new Promise<number>((resolve) => {
     server = serve({ fetch: app.fetch, port: 0 }, (info: AddressInfo) => resolve(info.port));
   });
+  // The mock server fakes facilitator faults itself, but SRV-15 and SRV-16 script the suite's
+  // mock facilitator, so the runner needs one to script. The mock server never calls it.
+  const mockPort = await new Promise<number>((resolve) => {
+    mockFacilitator = serve({ fetch: createMockFacilitator().app.fetch, port: 0 }, (info: AddressInfo) =>
+      resolve(info.port),
+    );
+  });
   const config = parseConfig({
     name: "mock",
+    mockFacilitator: { controlUrl: `http://localhost:${mockPort}` },
     role: "server",
     url: `http://localhost:${port}`,
     resource: { path: "/paid", paidContentMarker: MOCK_PAID_CONTENT_MARKER },

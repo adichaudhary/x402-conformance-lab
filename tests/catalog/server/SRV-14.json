@@ -55,6 +55,14 @@
       "expect": { "max": 1 }
     },
     {
+      "id": "some-success",
+      "target": "responses",
+      "count": "success",
+      "precondition": true,
+      "description": "At least one request succeeds, so the race was really exercised. If none does, the payment was rejected for some other reason and the test cannot judge replay protection.",
+      "expect": { "min": 1 }
+    },
+    {
       "id": "exactly-one-success",
       "target": "responses",
       "count": "success",

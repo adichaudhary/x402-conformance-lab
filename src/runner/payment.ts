@@ -8,7 +8,7 @@ import type { Modification, PaymentSpec } from "./types.js";
  * `extra.name` and `extra.version` are the EIP-712 domain. The chain id comes
  * from the CAIP-2 network, and the verifying contract is the token.
  */
-const EIP3009_TYPES = {
+export const EIP3009_TYPES = {
   TransferWithAuthorization: [
     { name: "from", type: "address" },
     { name: "to", type: "address" },
@@ -118,7 +118,7 @@ function selectRequirement(accepts: Requirement[], select: PaymentSpec["select"]
   return chosen;
 }
 
-function chainIdOf(network: string): number {
+export function chainIdOf(network: string): number {
   const match = /^eip155:(\d+)$/.exec(network);
   if (!match) throw new Error(`cannot sign EIP-3009 for network ${network}`);
   return Number(match[1]);
@@ -136,10 +136,15 @@ export interface PlaceholderValues {
   now: bigint;
   requirement: Requirement;
   otherAddress?: Address;
+  /** A second EIP-3009 token the payer holds (config alternateAsset). */
+  alternateAsset?: string;
 }
 
+/** Stand-in for ${alternateAsset} when the config names no second token: an address with no contract. */
+export const NO_CONTRACT_ASSET = "0x000000000000000000000000000000000000dEaD";
+
 /**
- * Expands ${now}, ${now+N}, ${now-N}, ${wallet.other} and ${requirements.<field>}
+ * Expands ${now}, ${now+N}, ${now-N}, ${wallet.other}, ${alternateAsset} and ${requirements.<field>}
  * in a modification value.
  */
 export function expandPlaceholders(value: unknown, ctx: PlaceholderValues): unknown {
@@ -150,6 +155,7 @@ export function expandPlaceholders(value: unknown, ctx: PlaceholderValues): unkn
       const offset = BigInt(time[2] ?? "0");
       return (time[1] === "-" ? ctx.now - offset : ctx.now + offset).toString();
     }
+    if (key === "alternateAsset") return ctx.alternateAsset ?? NO_CONTRACT_ASSET;
     if (key === "wallet.other") {
       if (!ctx.otherAddress) throw new Error("the wallet.other placeholder needs wallet.otherPrivateKeyEnv");
       return ctx.otherAddress;
@@ -264,6 +270,7 @@ export async function createPaymentSignature(
   spec: PaymentSpec,
   account: PrivateKeyAccount,
   otherAccount?: PrivateKeyAccount,
+  alternateAsset?: string,
 ): Promise<SignedPayment> {
   const paymentRequired = paymentRequiredFrom(required);
   const requirement = selectRequirement(paymentRequired.accepts, spec.select);
@@ -293,7 +300,7 @@ export async function createPaymentSignature(
     throw new Error("signatureVariant different-key needs wallet.otherPrivateKeyEnv");
   }
   if (signing === "before-modifications") await signAuthorization(payload, signer);
-  const ctx: PlaceholderValues = { now, requirement, otherAddress: otherAccount?.address };
+  const ctx: PlaceholderValues = { now, requirement, otherAddress: otherAccount?.address, alternateAsset };
   for (const mod of modifications) applyModification(payload, mod, ctx);
   if (signing === "after-modifications") await signAuthorization(payload, signer);
   if (spec.signatureVariant === "flip-byte") {

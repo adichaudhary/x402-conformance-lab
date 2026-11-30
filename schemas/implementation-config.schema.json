@@ -96,13 +96,18 @@
       "minimum": 100,
       "default": 10000
     },
+    "alternateAsset": {
+      "description": "A second EIP-3009 token with the same EIP-712 name and version as the offered one, which the payer also holds. SRV-09 pays in it to check that the server, not only the facilitator, rejects a token it did not offer. scripts/setup-local.sh deploys one. Without it, SRV-09 uses an address with no contract, which only catches servers whose facilitator would also reject it.",
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
     "facilitatorAddress": {
       "description": "Address the facilitator settles from. Lets on-chain assertions name the 'facilitator' account.",
       "type": "string",
       "pattern": "^0x[0-9a-fA-F]{40}$"
     },
     "mockFacilitator": {
-      "description": "The suite's mock facilitator (src/mocks/facilitator) this server is pointed at. When set, the runner scripts it before each test or step that has a mockFacilitator script, and resets it afterwards.",
+      "description": "The suite's mock facilitator (src/mocks/facilitator) this server is pointed at. When set, the runner scripts it before each test or step that has a mockFacilitator script, and resets it afterwards. Without it, those tests (SRV-15 to SRV-18) are skipped, since the runner cannot inject the faults they need.",
       "type": "object",
       "additionalProperties": false,
       "required": ["controlUrl"],

@@ -68,7 +68,7 @@
           "mode": "modified",
           "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
           "modifications": [
-            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+3600}" }
+            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+30}" }
           ],
           "signing": "after-modifications"
         }

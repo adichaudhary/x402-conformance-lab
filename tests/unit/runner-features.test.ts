@@ -1,5 +1,6 @@
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getAddress, recoverTypedDataAddress, type Hex } from "viem";
@@ -422,10 +423,88 @@ describe("official @x402/hono server behind the mock facilitator", () => {
     expect(validateReport(report)).toEqual([]);
   });
 
-  it("serves paid content when nothing scripts the mock, so SRV-15 catches it", async () => {
+  it("skips mock-facilitator tests when the config gives no way to script the mock", async () => {
     const { port } = await officialStack();
-    const report = await runTests([test("SRV-15")], officialConfig(port));
-    expect(report.results[0]!.status).toBe("FAIL");
+    const report = await runTests(["SRV-15", "SRV-16", "SRV-17", "SRV-18"].map(test), officialConfig(port));
+    expect(report.results.map((r) => r.status)).toEqual(["SKIP", "SKIP", "SKIP", "SKIP"]);
+    expect(report.results[0]!.skipReason).toMatch(/mockFacilitator\.controlUrl/);
+  });
+});
+
+describe("audit fixes in the runner", () => {
+  it("SRV-14 is an ERROR, not a PASS, when no request succeeds", async () => {
+    const report = await runAgainstMockServer(["SRV-14"]);
+    const result = report.results[0]!;
+    expect(result.status).toBe("ERROR");
+    expect(result.error?.message).toMatch(/some-success/);
+  });
+
+  it("waits waitForSettlementMs even on steps with no on-chain checks", async () => {
+    const balances = new Map<string, bigint>([[PAYER, 1_000_000n]]);
+    const port = await listen(fakeFacilitator(balances).fetch);
+    const sleeps: number[] = [];
+    const config = parseConfig({
+      name: "fake-facilitator",
+      role: "facilitator",
+      url: `http://localhost:${port}`,
+      features: ["scheme:exact", "network:eip155:31337", "chain:local"],
+      wallet: { privateKeyEnv: "X402_TEST_PRIVATE_KEY" },
+      facilitatorAddress: FACILITATOR,
+      facilitator: {
+        paymentRequirements: {
+          scheme: "exact",
+          network: "eip155:31337",
+          amount: "10000",
+          asset: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: { name: "USDC", version: "2" },
+        },
+      },
+    });
+    await runTests([test("FAC-06")], config, {
+      balanceOf: async (_asset, account) => balances.get(account.toLowerCase()) ?? 0n,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    // settle-first has no on-chain checks of its own, but its wait must still run.
+    expect(sleeps).toEqual([1000, 1000]);
+  });
+
+  it("keeps a 2xx status when the body then stalls past the timeout", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("partial");
+      // never ends
+    });
+    const port = await new Promise<number>((resolve) =>
+      server.listen(0, () => resolve((server.address() as AddressInfo).port)),
+    );
+    try {
+      const def = {
+        ...test("SRV-01"),
+        input: {
+          scenario: "stall",
+          steps: [{ id: "stall", payment: { mode: "none" }, timeoutMs: 300, allowNoResponse: true }],
+        },
+        assertions: [
+          {
+            id: "not-2xx",
+            target: "httpStatus",
+            description: "not a success",
+            expect: { notOneOf: [200] },
+          },
+        ],
+      } as unknown as TestDefinition;
+      const report = await runTests([def], serverConfig(port));
+      expect(report.results[0]!.error?.message ?? "").toBe("");
+      expect(report.results[0]!.status).toBe("FAIL");
+      expect(report.results[0]!.assertions[0]!.actual).toBe(200);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
 
@@ -453,6 +532,38 @@ describe("client role (CLI-01, CLI-02)", () => {
     ]);
     expect(validateReport(report)).toEqual([]);
   }, 60_000);
+
+  it("fails CLI-01 for a client whose signature does not match the offer", async () => {
+    // Pays the right amount to the right wallet, but the signature is junk.
+    const script = `(async () => {
+      const url = process.env.X402_RESOURCE_URL;
+      const first = await fetch(url);
+      const offer = JSON.parse(Buffer.from(first.headers.get("payment-required"), "base64").toString()).accepts[0];
+      const now = Math.floor(Date.now() / 1000);
+      const payload = {
+        x402Version: 2,
+        accepted: offer,
+        payload: {
+          signature: "0x" + "11".repeat(65),
+          authorization: {
+            from: "${PAYER}",
+            to: offer.payTo,
+            value: offer.amount,
+            validAfter: String(now - 600),
+            validBefore: String(now + 60),
+            nonce: "0x" + require("node:crypto").randomBytes(32).toString("hex"),
+          },
+        },
+      };
+      const header = Buffer.from(JSON.stringify(payload)).toString("base64");
+      await (await fetch(url, { headers: { "PAYMENT-SIGNATURE": header } })).text();
+    })();`;
+    const report = await runTests([test("CLI-01")], clientConfig(["node", "-e", script]));
+    const result = report.results[0]!;
+    expect(result.status).toBe("FAIL");
+    expect(result.assertions.find((a) => a.id === "signature-valid")?.status).toBe("FAIL");
+    expect(result.assertions.find((a) => a.id === "pays-amount")?.status).toBe("PASS");
+  }, 30_000);
 
   it("fails for a client that never pays", async () => {
     const report = await runTests([test("CLI-01")], clientConfig(["node", "-e", "process.exit(0)"]));
