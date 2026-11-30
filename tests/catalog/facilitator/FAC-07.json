@@ -1,0 +1,128 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "FAC-07",
+  "title": "Failure responses are correctly formatted",
+  "role": "facilitator",
+  "specArea": "error-cases",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L225-L252",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L254-L269",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L393-L424"
+  ],
+  "severity": "medium",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "POST an expired payment to /verify, then a different expired payment to /settle, and check the shape of both failure responses.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "verify-fails",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/payload/authorization/validBefore", "op": "set", "value": "${now-60}" }
+          ],
+          "signing": "after-modifications"
+        }
+      },
+      {
+        "id": "settle-fails",
+        "method": "POST",
+        "path": "/settle",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/payload/authorization/validBefore", "op": "set", "value": "${now-60}" }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 1000
+      }
+    ]
+  },
+  "expectedBehavior": "The /verify failure is a VerifyResponse with isValid false and an invalidReason. The /settle failure is a SettlementResponse with success false, an errorReason, a transaction string (empty when nothing was broadcast), and the requirement's network.",
+  "assertions": [
+    {
+      "id": "verify-schema",
+      "target": "body",
+      "check": "json",
+      "step": "verify-fails",
+      "description": "The /verify failure matches VerifyResponse.",
+      "expect": { "matchesSchema": "VerifyResponse" }
+    },
+    {
+      "id": "verify-not-valid",
+      "target": "body",
+      "check": "json",
+      "step": "verify-fails",
+      "path": "/isValid",
+      "description": "isValid is false.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "verify-reason",
+      "target": "body",
+      "check": "json",
+      "step": "verify-fails",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The failure says why in invalidReason.",
+      "expect": { "pattern": "^.+$" }
+    },
+    {
+      "id": "settle-schema",
+      "target": "body",
+      "check": "json",
+      "step": "settle-fails",
+      "description": "The /settle failure matches SettlementResponse, including the required transaction and network.",
+      "expect": { "matchesSchema": "SettlementResponse" }
+    },
+    {
+      "id": "settle-not-success",
+      "target": "body",
+      "check": "json",
+      "step": "settle-fails",
+      "path": "/success",
+      "description": "success is false.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "settle-network",
+      "target": "body",
+      "check": "json",
+      "step": "settle-fails",
+      "path": "/network",
+      "description": "network is the requirement's network.",
+      "expect": { "equals": "${requirements.network}" }
+    },
+    {
+      "id": "settle-reason",
+      "target": "body",
+      "check": "json",
+      "step": "settle-fails",
+      "path": "/errorReason",
+      "level": "should",
+      "description": "The failure says why in errorReason.",
+      "expect": { "pattern": "^.+$" }
+    },
+    {
+      "id": "settle-payto-unchanged",
+      "target": "onchain",
+      "step": "settle-fails",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "The failed settlement moves no tokens.",
+      "expect": { "equals": "0" }
+    }
+  ]
+}

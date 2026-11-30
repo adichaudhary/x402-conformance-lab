@@ -1,0 +1,188 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "FAC-03",
+  "title": "Verify rejects invalid payments with the spec's error codes",
+  "role": "facilitator",
+  "specArea": "error-cases",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L589-L608",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L254-L269"
+  ],
+  "severity": "medium",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "POST five broken exact EIP-3009 payments to /verify, each with exactly one problem: signed by the wrong key, paid to the wrong wallet, expired, not valid yet, and signed for the wrong amount.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "bad-signature",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "valid",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "signatureVariant": "different-key"
+        }
+      },
+      {
+        "id": "wrong-recipient",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            {
+              "path": "/payload/authorization/to",
+              "op": "set",
+              "value": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+            }
+          ],
+          "signing": "after-modifications"
+        }
+      },
+      {
+        "id": "expired",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/payload/authorization/validBefore", "op": "set", "value": "${now-60}" }
+          ],
+          "signing": "after-modifications"
+        }
+      },
+      {
+        "id": "not-yet-valid",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+3600}" }
+          ],
+          "signing": "after-modifications"
+        }
+      },
+      {
+        "id": "wrong-amount",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [{ "path": "/payload/authorization/value", "op": "subtract", "value": "1" }],
+          "signing": "after-modifications"
+        }
+      }
+    ]
+  },
+  "expectedBehavior": "Every payment gets isValid false. The invalidReason is the code section 9 defines for that problem. The spec says facilitators may return these codes, so the exact code is preferred, not required.",
+  "assertions": [
+    {
+      "id": "bad-signature-rejected",
+      "target": "body",
+      "check": "json",
+      "step": "bad-signature",
+      "path": "/isValid",
+      "description": "A payment signed by the wrong key is not valid.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "bad-signature-code",
+      "target": "body",
+      "check": "json",
+      "step": "bad-signature",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The reason is invalid_exact_evm_payload_signature.",
+      "expect": { "equals": "invalid_exact_evm_payload_signature" }
+    },
+    {
+      "id": "wrong-recipient-rejected",
+      "target": "body",
+      "check": "json",
+      "step": "wrong-recipient",
+      "path": "/isValid",
+      "description": "A payment to the wrong wallet is not valid.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "wrong-recipient-code",
+      "target": "body",
+      "check": "json",
+      "step": "wrong-recipient",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The reason is invalid_exact_evm_payload_recipient_mismatch.",
+      "expect": { "equals": "invalid_exact_evm_payload_recipient_mismatch" }
+    },
+    {
+      "id": "expired-rejected",
+      "target": "body",
+      "check": "json",
+      "step": "expired",
+      "path": "/isValid",
+      "description": "An expired payment is not valid.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "expired-code",
+      "target": "body",
+      "check": "json",
+      "step": "expired",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The reason is invalid_exact_evm_payload_authorization_valid_before.",
+      "expect": { "equals": "invalid_exact_evm_payload_authorization_valid_before" }
+    },
+    {
+      "id": "not-yet-valid-rejected",
+      "target": "body",
+      "check": "json",
+      "step": "not-yet-valid",
+      "path": "/isValid",
+      "description": "A payment that is not valid yet is not valid.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "not-yet-valid-code",
+      "target": "body",
+      "check": "json",
+      "step": "not-yet-valid",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The reason is invalid_exact_evm_payload_authorization_valid_after.",
+      "expect": { "equals": "invalid_exact_evm_payload_authorization_valid_after" }
+    },
+    {
+      "id": "wrong-amount-rejected",
+      "target": "body",
+      "check": "json",
+      "step": "wrong-amount",
+      "path": "/isValid",
+      "description": "A payment signed for the wrong amount is not valid.",
+      "expect": { "equals": false }
+    },
+    {
+      "id": "wrong-amount-code",
+      "target": "body",
+      "check": "json",
+      "step": "wrong-amount",
+      "path": "/invalidReason",
+      "level": "should",
+      "description": "The reason is invalid_exact_evm_payload_authorization_value_mismatch.",
+      "expect": { "equals": "invalid_exact_evm_payload_authorization_value_mismatch" }
+    }
+  ],
+  "notes": "@x402/evm 2.32.0 returns invalid_exact_evm_signature for a bad signature, not the spec's invalid_exact_evm_payload_signature, so the official facilitator gets a warning on bad-signature-code."
+}

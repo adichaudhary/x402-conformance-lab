@@ -4,7 +4,7 @@ An open-source conformance suite for [x402](https://github.com/x402-foundation/x
 
 Point it at your x402 server, client, or facilitator, and it tells you where your implementation breaks the V2 spec. The focus is on failure cases like underpayment, replayed payments, expired signatures, and failed settlement. Those are the cases where someone loses funds or gets paid data for free.
 
-> **Status:** Alpha in progress. All 16 P0 tests are defined, plus 5 of the 11 P1 tests (21 of 30 in total). CI runs every role on a local Anvil chain against the official TypeScript server, facilitator, and client. Alpha is planned for December 10.
+> **Status:** Alpha in progress. All 16 P0 and all 11 P1 tests are defined (27 of 30 in total). Only the 3 optional P2 tests remain. CI runs every role on a local Anvil chain against the official TypeScript server, facilitator, and client. Alpha is planned for December 10.
 
 ## Why
 

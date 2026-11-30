@@ -1,0 +1,91 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "FAC-04",
+  "title": "Verify does not use up the payment",
+  "role": "facilitator",
+  "specArea": "facilitator-api",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L307",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L393-L424"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "POST a valid payment to /verify, then POST the identical body to /settle.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "verify",
+        "method": "POST",
+        "path": "/verify",
+        "payment": {
+          "mode": "valid",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" }
+        },
+        "waitForSettlementMs": 1000
+      },
+      {
+        "id": "settle",
+        "method": "POST",
+        "path": "/settle",
+        "payment": { "mode": "replay", "replayOf": "verify" },
+        "waitForSettlementMs": 1000
+      }
+    ]
+  },
+  "expectedBehavior": "/verify approves the payment and moves no tokens. The same payment then settles, and payTo gains exactly the price.",
+  "assertions": [
+    {
+      "id": "verify-approves",
+      "target": "body",
+      "check": "json",
+      "step": "verify",
+      "path": "/isValid",
+      "precondition": true,
+      "description": "The valid payment is approved, so the settle step is meaningful.",
+      "expect": { "equals": true }
+    },
+    {
+      "id": "verify-payto-unchanged",
+      "target": "onchain",
+      "step": "verify",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "/verify moves no tokens to payTo.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "verify-payer-unchanged",
+      "target": "onchain",
+      "step": "verify",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "/verify takes no tokens from the payer.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "settle-succeeds",
+      "target": "body",
+      "check": "json",
+      "step": "settle",
+      "path": "/success",
+      "description": "The verified payment can still be settled.",
+      "expect": { "equals": true }
+    },
+    {
+      "id": "settle-pays-payto",
+      "target": "onchain",
+      "step": "settle",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo gains exactly the price on settlement.",
+      "expect": { "equals": "${payment.amount}" }
+    }
+  ]
+}
