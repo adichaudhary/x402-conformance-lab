@@ -1,0 +1,14 @@
+{
+  "$schema": "../../schemas/implementation-config.schema.json",
+  "name": "example-production-server",
+  "displayName": "Template: a live x402 server, unpaid tests only",
+  "role": "server",
+  "url": "https://api.example.com",
+  "resource": {
+    "path": "/v1/paid-route",
+    "method": "GET",
+    "paidContentMarker": "a string that only appears in the paid response"
+  },
+  "features": ["scheme:exact", "network:eip155:8453"],
+  "notes": "Safe against production: with no chain:local feature and no wallet, only SRV-01, SRV-02 and SRV-04 run. They send unpaid and malformed requests and never sign or move money. Every other server test is SKIP. Replace url, resource.path and paidContentMarker, and list the networks you offer."
+}
