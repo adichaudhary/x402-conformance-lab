@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schemas/implementation-config.schema.json",
+  "name": "official-go-gin-local",
+  "displayName": "Official x402 Go server (x402 Gin middleware) on the local chain",
+  "version": "x402/go/v2 @ x402-foundation/x402@e95b066",
+  "role": "server",
+  "url": "http://localhost:4041",
+  "resource": {
+    "path": "/weather",
+    "method": "GET",
+    "paidContentMarker": "\"weather\":\"sunny\""
+  },
+  "features": ["scheme:exact", "network:eip155:31337", "chain:local", "facilitator:configurable"],
+  "wallet": {
+    "privateKeyEnv": "X402_TEST_PRIVATE_KEY",
+    "otherPrivateKeyEnv": "X402_TEST_OTHER_PRIVATE_KEY"
+  },
+  "facilitatorAddress": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+  "alternateAsset": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0",
+  "alternateNetwork": {
+    "network": "eip155:31338",
+    "rpcUrl": "http://127.0.0.1:8546"
+  },
+  "mockFacilitator": {
+    "controlUrl": "http://localhost:4023"
+  },
+  "requestTimeoutMs": 30000,
+  "notes": "Started by scripts/run-local-stack.sh with WITH_GO=1. Needs x402-foundation/x402 checked out in upstream/ at the pinned commit. See docs/LOCAL_CHAIN.md."
+}

@@ -26,6 +26,8 @@ Then it runs the suite three times and writes reports to `reports/local-stack/`:
 - `local-facilitator`: every facilitator test, against port 4022
 - `official-typescript-fetch-client`: every client test. The suite serves the 402 itself, so no chain is involved.
 
+With `WITH_PYTHON=1` and `WITH_GO=1` it also starts the official Python FastAPI server (port 4031, `implementations/official-python-fastapi`) and Go Gin server (port 4041, `implementations/official-go-gin`), both pointed at the mock facilitator, and runs every server test against them too (`official-python-fastapi-local`, `official-go-gin-local`). Both build the official SDK from `x402-foundation/x402` checked out in `upstream/` at the pinned commit. The `End to end (local chain, Python and Go servers)` CI job does this.
+
 Implementation failures are results. The script only fails when our own setup breaks: a service doesn't start, a report is missing, or a test is ERROR.
 
 ## By hand
