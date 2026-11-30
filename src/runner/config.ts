@@ -28,6 +28,8 @@ export interface ImplementationConfig {
     };
   };
   facilitatorAddress?: string;
+  /** A second EIP-3009 token, with the same name and version, that the payer holds. Used by ${alternateAsset}. */
+  alternateAsset?: string;
   mockFacilitator?: { controlUrl: string };
   client?: { command: string[]; timeoutMs?: number };
   requestTimeoutMs?: number;

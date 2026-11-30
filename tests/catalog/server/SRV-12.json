@@ -14,7 +14,7 @@
   "advisory": false,
   "requires": ["scheme:exact", "network:eip155", "chain:local"],
   "input": {
-    "scenario": "Send a correctly signed payment whose authorization only becomes valid an hour from now (validAfter in the future). Everything else matches the offer.",
+    "scenario": "Send a correctly signed payment whose authorization only becomes valid 30 seconds from now (validAfter in the future). Everything else matches the offer.",
     "setup": {
       "facilitator": "verifying",
       "chain": "local",
@@ -27,7 +27,7 @@
           "mode": "modified",
           "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
           "modifications": [
-            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+3600}" }
+            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+30}" }
           ],
           "signing": "after-modifications"
         },

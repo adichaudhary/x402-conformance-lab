@@ -76,7 +76,7 @@ describe("progress", () => {
 
   it("prints each result as it finishes and no spinner off a terminal", () => {
     let out = "";
-    const progress = createProgress({ write: (c: string) => (out += c), isTTY: false }, plain);
+    const progress = createProgress({ write: (c: string) => (out += c), isTTY: false }, plain, {});
     progress.onTestStart!(def, 0, 1);
     progress.onTestEnd!(result, 0, 1);
     progress.stop();
@@ -87,11 +87,43 @@ describe("progress", () => {
 
   it("draws a spinner on a terminal and clears it before the result", () => {
     let out = "";
-    const progress = createProgress({ write: (c: string) => (out += c), isTTY: true }, plain);
+    const progress = createProgress({ write: (c: string) => (out += c), isTTY: true }, plain, {});
     progress.onTestStart!(def, 0, 2);
     expect(out).toContain("[1/2] SRV-09 Wrong asset is rejected");
     progress.onTestEnd!(result, 0, 2);
     progress.stop();
     expect(out).toContain("\r\x1b[2K✗ SRV-09");
+  });
+
+  it("cuts the spinner line to the terminal width", () => {
+    const writes: string[] = [];
+    const progress = createProgress(
+      { write: (c: string) => writes.push(c), isTTY: true, columns: 40 },
+      plain,
+      {},
+    );
+    progress.onTestStart!(
+      {
+        id: "SRV-02",
+        title: "Accepts entries have required fields, CAIP-2 networks, atomic amounts",
+      } as TestDefinition,
+      0,
+      27,
+    );
+    progress.stop();
+    const line = writes[0]!.replace("\r\x1b[2K", "");
+    expect(line.length).toBeLessThanOrEqual(39);
+    expect(line).toContain("…");
+  });
+
+  it("shows no spinner when TERM is dumb", () => {
+    let out = "";
+    const progress = createProgress({ write: (c: string) => (out += c), isTTY: true }, plain, {
+      TERM: "dumb",
+    });
+    progress.onTestStart!(def, 0, 1);
+    progress.onTestEnd!(result, 0, 1);
+    progress.stop();
+    expect(out).not.toContain("\x1b");
   });
 });

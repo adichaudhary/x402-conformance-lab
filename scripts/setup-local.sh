@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deploys TestUSDC to a running Anvil, gives the payer 1000 test USDC, and writes .env.local.
+# Deploys TestUSDC (and a second copy for SRV-09) to a running Anvil, gives the payer 1000 of each,
+# and writes .env.local.
 # Usage: start `anvil` in another terminal, then: npm run chain:setup
 set -euo pipefail
 
@@ -22,11 +23,18 @@ if [ -z "$TOKEN" ]; then echo "Deploy failed. Is anvil running?" >&2; exit 1; fi
 cast send "$TOKEN" "mint(address,uint256)" "$PAYER" 1000000000 \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" > /dev/null
 
-# 3. Save everything for the facilitator and tests.
+# 3. A second token with the same name and version, also held by the payer. SRV-09 pays in it,
+#    so a server that skips its own asset check is caught even though the facilitator would approve.
+ALT_TOKEN=$(forge create contracts/src/TestUSDC.sol:TestUSDC   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --broadcast | awk '/Deployed to:/ {print $3}')
+if [ -z "$ALT_TOKEN" ]; then echo "Second token deploy failed." >&2; exit 1; fi
+cast send "$ALT_TOKEN" "mint(address,uint256)" "$PAYER" 1000000000   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" > /dev/null
+
+# 4. Save everything for the facilitator and tests.
 cat > .env.local <<ENV
 X402_LOCAL_RPC_URL=$RPC
 X402_LOCAL_NETWORK=eip155:31337
 X402_LOCAL_TOKEN=$TOKEN
+X402_LOCAL_ALT_TOKEN=$ALT_TOKEN
 X402_LOCAL_PAYER=$PAYER
 X402_LOCAL_PAY_TO=$PAY_TO
 X402_LOCAL_FACILITATOR=$FACILITATOR
@@ -35,5 +43,6 @@ X402_FACILITATOR_PRIVATE_KEY=$FACILITATOR_KEY
 ENV
 
 echo "Token:  $TOKEN"
+echo "Second token: $ALT_TOKEN"
 echo "Payer:  $PAYER ($(cast call "$TOKEN" "balanceOf(address)(uint256)" "$PAYER" --rpc-url "$RPC") atomic units)"
 echo "Wrote .env.local"

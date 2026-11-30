@@ -57,8 +57,8 @@
       "name": "PAYMENT-SIGNATURE",
       "decode": "base64json",
       "path": "/accepted",
-      "description": "accepted is exactly the offered accepts[] entry.",
-      "expect": { "equals": "${requirements}" }
+      "description": "accepted carries every field of the offered accepts[] entry unchanged. Extra keys in accepted.extra are allowed, as the spec's own example and the reference server do.",
+      "expect": { "includes": "${requirements}" }
     },
     {
       "id": "pays-amount",
@@ -79,6 +79,16 @@
       "path": "/payload/authorization/to",
       "description": "The authorization pays the offered payTo.",
       "expect": { "equalsIgnoreCase": "${requirements.payTo}" }
+    },
+    {
+      "id": "signature-valid",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/from",
+      "description": "The signature recovers to authorization.from under the offer's EIP-712 domain (token name and version, chain id, token address). A wrong domain or a signature over different fields recovers to someone else.",
+      "expect": { "equalsIgnoreCase": "${payment.signer}" }
     },
     {
       "id": "nonce-32-bytes",

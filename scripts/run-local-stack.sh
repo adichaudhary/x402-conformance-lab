@@ -38,6 +38,11 @@ set -a
 # shellcheck disable=SC1091
 . ./.env.local
 set +a
+# The server config hard-codes where the second token lands on a fresh Anvil. Fail loudly if it moved.
+if ! grep -qi "\"alternateAsset\": \"$X402_LOCAL_ALT_TOKEN\"" configs/implementations/official-typescript-hono-local.json; then
+  echo "Second token deployed to $X402_LOCAL_ALT_TOKEN, but official-typescript-hono-local.json names another alternateAsset." >&2
+  exit 1
+fi
 # Anvil account 4, the "wrong signer" for SRV-10. Public test key, local use only.
 export X402_TEST_OTHER_PRIVATE_KEY=0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a
 

@@ -67,10 +67,17 @@ async function request(
 }
 
 async function recordResponse(response: Response): Promise<Omit<StepResponse, "payment" | "balances">> {
+  let body = "";
+  try {
+    body = await response.text();
+  } catch {
+    // The status and headers arrived but the body stalled past our timeout or was cut off.
+    // Keep what we got: a 2xx that never finishes still counts as a 2xx.
+  }
   return {
     status: response.status,
     headers: Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v])),
-    body: await response.text(),
+    body,
   };
 }
 
@@ -180,6 +187,18 @@ async function scriptMockFacilitator(
 }
 
 /** The /verify or /settle body a resource server would send for this payment. */
+function nonceOf(signed: SignedPayment): { nonce?: string } {
+  try {
+    const payload = JSON.parse(Buffer.from(signed.header, "base64").toString("utf8")) as {
+      payload?: { authorization?: { nonce?: unknown } };
+    };
+    const nonce = payload.payload?.authorization?.nonce;
+    return typeof nonce === "string" ? { nonce } : {};
+  } catch {
+    return {};
+  }
+}
+
 function facilitatorBody(signed: SignedPayment): string {
   const paymentPayload: unknown = JSON.parse(Buffer.from(signed.header, "base64").toString("utf8"));
   return JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements: signed.requirement });
@@ -246,7 +265,7 @@ async function sendStep(
           p.signatureVariant === "different-key" ||
           (p.modifications ?? []).some((m) => JSON.stringify(m.value ?? "").includes("${wallet.other}"));
         const other = needsOther ? signingAccount(config.wallet?.otherPrivateKeyEnv) : undefined;
-        signed = await createPaymentSignature(required, p, payer, other);
+        signed = await createPaymentSignature(required, p, payer, other, config.alternateAsset);
       } catch (err) {
         throw new SetupError((err as Error).message, step.id);
       }
@@ -291,7 +310,7 @@ async function sendStep(
   };
   const all = await Promise.all(Array.from({ length: copies }, sendOne));
 
-  if (before && step.waitForSettlementMs) await deps.sleep(step.waitForSettlementMs);
+  if (step.waitForSettlementMs) await deps.sleep(step.waitForSettlementMs);
   const after = before
     ? await snapshotBalances(reads!.accounts, reads!.asset, deps.balanceOf, step.id)
     : undefined;
@@ -303,6 +322,7 @@ async function sendStep(
             payer: signed.payer,
             network: signed.requirement.network,
             amount: signed.requirement.amount,
+            ...nonceOf(signed),
           },
           requirement: signed.requirement as unknown as Record<string, unknown>,
         }
@@ -353,6 +373,15 @@ export async function runTest(
   const signedPayments = new Map<string, SignedPayment>();
   const resolved = resolveDeps(deps);
   const usesMock = def.input.steps.some((s) => s.mockFacilitator) || def.input.setup?.mockFacilitator;
+  if (usesMock && !config.mockFacilitator?.controlUrl) {
+    return done({
+      status: "SKIP",
+      assertions: [],
+      skipReason:
+        "scripts the suite's mock facilitator, so the config needs mockFacilitator.controlUrl " +
+        "and the server must be pointed at that mock",
+    });
+  }
   try {
     for (const step of def.input.steps) {
       if (usesMock) {

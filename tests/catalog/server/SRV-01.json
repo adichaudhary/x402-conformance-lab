@@ -54,7 +54,14 @@
       "id": "is-a-challenge",
       "target": "body",
       "check": "challenge",
-      "description": "The 402 is a challenge a client can pay: the PAYMENT-REQUIRED header or a JSON body offers accepts[], and when both do, they agree."
+      "description": "The 402 is a challenge a client can pay: the PAYMENT-REQUIRED header or a JSON body offers a non-empty accepts[]."
+    },
+    {
+      "id": "body-matches-header",
+      "target": "body",
+      "check": "challengeBodyMatches",
+      "level": "should",
+      "description": "If the body is a V2 PaymentRequired too, its accepts[] matches the header's. Bodies are up to the server, so this is only a should."
     },
     {
       "id": "no-payment-response",

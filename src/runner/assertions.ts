@@ -26,7 +26,8 @@ export interface StepResponse {
   body: string;
   /** Atomic-unit balances keyed by the assertion account ("payer", "payTo", or an address). */
   balances?: { before: Record<string, string>; after: Record<string, string> };
-  payment?: { payer: string; network: string; amount: string; nonce?: string };
+  /** signer: the address the signature recovers to, checked against our offer's EIP-712 domain (client steps). */
+  payment?: { payer: string; network: string; amount: string; nonce?: string; signer?: string };
   /** The accepts[] entry the payment was built from (or, for a client test, the one offered). */
   requirement?: Record<string, unknown>;
   /** Every response when the step ran with concurrency > 1. Otherwise just this one. */
@@ -44,15 +45,19 @@ class NotEvaluable extends Error {}
 function resolveExpectation(a: Assertion, res: StepResponse, steps?: Map<string, StepResponse>) {
   if (!("expect" in a) || !a.expect) return undefined;
   const lookup = (key: string, match: string): string => {
-    const stepRef = /^steps\.([a-z][a-z0-9-]*)\.payment\.(payer|network|amount|nonce)$/.exec(key);
+    const stepRef = /^steps\.([a-z][a-z0-9-]*)\.payment\.(payer|network|amount|nonce|signer)$/.exec(key);
     if (stepRef) {
       const other = steps?.get(stepRef[1]!);
       const value = other?.payment?.[stepRef[2] as "payer"];
       if (value === undefined) throw new NotEvaluable(`${match}: step ${stepRef[1]} recorded no payment`);
       return value;
     }
-    const own = /^payment\.(payer|network|amount|nonce)$/.exec(key);
-    if (own) return res.payment?.[own[1] as "payer"] ?? match;
+    const own = /^payment\.(payer|network|amount|nonce|signer)$/.exec(key);
+    if (own) {
+      const value = res.payment?.[own[1] as "payer"];
+      if (value === undefined) throw new NotEvaluable(`${match}: this step recorded no ${own[1]}`);
+      return value;
+    }
     if (key.startsWith("requirements.")) {
       const value = res.requirement?.[key.slice("requirements.".length)];
       if (typeof value !== "string" && typeof value !== "number") {
@@ -186,6 +191,40 @@ function checkHeader(
  * a JSON body must carry a non-empty accepts[]. When both do, they must agree,
  * or clients that read the header pay different terms than clients that read the body.
  */
+/** accepts[] from the PAYMENT-REQUIRED header and from a V2 JSON body, when present. */
+function challengeOffers(res: StepResponse): { header?: unknown[]; body?: unknown[]; error?: string } {
+  const out: { header?: unknown[]; body?: unknown[]; error?: string } = {};
+  const raw = res.headers["payment-required"];
+  if (raw !== undefined) {
+    const decoded = decodeBase64Json(raw);
+    if (!decoded.ok) return { error: `PAYMENT-REQUIRED: ${decoded.error}` };
+    if (isRecord(decoded.value) && Array.isArray(decoded.value.accepts)) out.header = decoded.value.accepts;
+  }
+  try {
+    const parsed: unknown = JSON.parse(res.body);
+    if (isRecord(parsed) && parsed.x402Version === 2 && Array.isArray(parsed.accepts))
+      out.body = parsed.accepts;
+  } catch {
+    // A non-JSON body carries no challenge.
+  }
+  return out;
+}
+
+/**
+ * The header is the protocol; a body is a server's own choice (http.md: "Response
+ * bodies are a server implementation concern"). So a V2 body that disagrees with
+ * the header is only checked by its own should-level assertion.
+ */
+function checkChallengeBodyMatches(res: StepResponse): Check {
+  const offers = challengeOffers(res);
+  if (offers.error) return { ok: false, message: offers.error };
+  if (offers.header === undefined || offers.body === undefined) return { ok: true };
+  if (!deepEqual(offers.header, offers.body)) {
+    return { ok: false, message: "accepts[] in the PAYMENT-REQUIRED header and the V2 JSON body disagree" };
+  }
+  return { ok: true };
+}
+
 function checkChallenge(res: StepResponse): Check {
   const raw = res.headers["payment-required"];
   let fromHeader: unknown[] | undefined;
@@ -205,9 +244,6 @@ function checkChallenge(res: StepResponse): Check {
   const bodyOk = fromBody !== undefined && fromBody.length > 0;
   if (!headerOk && !bodyOk) {
     return { ok: false, message: "neither PAYMENT-REQUIRED nor the body offers a non-empty accepts[]" };
-  }
-  if (fromHeader !== undefined && fromBody !== undefined && !deepEqual(fromHeader, fromBody)) {
-    return { ok: false, message: "accepts[] in the PAYMENT-REQUIRED header and the body disagree" };
   }
   return { ok: true };
 }
@@ -264,6 +300,7 @@ function checkBody(
       : { ok: false, message: `kinds is missing configured features: ${missing.join(", ")}` };
   }
   if (a.check === "challenge") return checkChallenge(res);
+  if (a.check === "challengeBodyMatches") return checkChallengeBodyMatches(res);
   if (a.check === "json") {
     let parsed: unknown;
     try {

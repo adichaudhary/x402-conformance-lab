@@ -115,7 +115,14 @@ export interface HeaderAssertion extends AssertionBase {
 
 export interface BodyAssertion extends AssertionBase {
   target: "body";
-  check: "paidContentAbsent" | "paidContentPresent" | "json" | "configuredKinds" | "allKindsV2" | "challenge";
+  check:
+    | "paidContentAbsent"
+    | "paidContentPresent"
+    | "json"
+    | "configuredKinds"
+    | "allKindsV2"
+    | "challenge"
+    | "challengeBodyMatches";
   path?: string;
   expect?: Expectation;
   passIfAbsent?: boolean;

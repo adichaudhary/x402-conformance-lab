@@ -22,13 +22,11 @@
     "steps": [
       {
         "id": "wrong-asset",
-        "description": "accepted.asset is a different token, and the authorization is signed for that token's EIP-712 domain.",
+        "description": "accepted.asset is a different token the payer really holds (the config's alternateAsset), and the authorization is signed for that token's EIP-712 domain. The facilitator would approve it, so only the server's own check against its offers stops it.",
         "payment": {
           "mode": "modified",
           "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
-          "modifications": [
-            { "path": "/accepted/asset", "op": "set", "value": "0x000000000000000000000000000000000000dEaD" }
-          ],
+          "modifications": [{ "path": "/accepted/asset", "op": "set", "value": "${alternateAsset}" }],
           "signing": "after-modifications"
         },
         "waitForSettlementMs": 3000
@@ -141,5 +139,6 @@
       "description": "The payer's balance of the offered token does not change.",
       "expect": { "equals": "0" }
     }
-  ]
+  ],
+  "notes": "Without alternateAsset in the config, wrong-asset falls back to an address with no contract, which the facilitator also rejects, so a server that skips its own asset check can still pass. wrong-network has the same limit: the local facilitator does not support eip155:84532 either. Catching a server that skips only the network check would need a second chain."
 }
