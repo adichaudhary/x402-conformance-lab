@@ -10,9 +10,9 @@ const ERC20_BALANCE_OF = [
   },
 ] as const;
 
-/** Reads an ERC-20 balance from Anvil (or `X402_RPC_URL`). */
-export async function readErc20Balance(asset: Address, account: Address): Promise<bigint> {
-  const rpc = process.env.X402_RPC_URL ?? "http://127.0.0.1:8545";
+/** Reads an ERC-20 balance from `rpcUrl`, or else Anvil (or `X402_RPC_URL`). */
+export async function readErc20Balance(asset: Address, account: Address, rpcUrl?: string): Promise<bigint> {
+  const rpc = rpcUrl ?? process.env.X402_RPC_URL ?? "http://127.0.0.1:8545";
   const client = createPublicClient({ transport: http(rpc, { timeout: 10_000 }) });
   try {
     return await client.readContract({

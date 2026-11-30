@@ -24,10 +24,18 @@ export interface StepResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
-  /** Atomic-unit balances keyed by the assertion account ("payer", "payTo", or an address). */
+  /** Balances keyed by the assertion account ("payer", "payTo", or an address); "alternate:" prefix on the second chain. */
   balances?: { before: Record<string, string>; after: Record<string, string> };
   /** signer: the address the signature recovers to, checked against our offer's EIP-712 domain (client steps). */
-  payment?: { payer: string; network: string; amount: string; nonce?: string; signer?: string };
+  /** sentAt: unix seconds when the suite received the client's payment (client steps). */
+  payment?: {
+    payer: string;
+    network: string;
+    amount: string;
+    nonce?: string;
+    signer?: string;
+    sentAt?: string;
+  };
   /** The accepts[] entry the payment was built from (or, for a client test, the one offered). */
   requirement?: Record<string, unknown>;
   /** Every response when the step ran with concurrency > 1. Otherwise just this one. */
@@ -37,6 +45,11 @@ export interface StepResponse {
 }
 
 class NotEvaluable extends Error {}
+
+/** Where a balanceDelta assertion's reading is stored in StepResponse.balances. */
+export function balanceKey(account: string, chain?: "offered" | "alternate"): string {
+  return chain === "alternate" ? `alternate:${account}` : account;
+}
 
 /**
  * Expands ${payment.*}, ${requirements.*} and ${steps.<id>.payment.*} inside an
@@ -52,11 +65,14 @@ function resolveExpectation(a: Assertion, res: StepResponse, steps?: Map<string,
       if (value === undefined) throw new NotEvaluable(`${match}: step ${stepRef[1]} recorded no payment`);
       return value;
     }
-    const own = /^payment\.(payer|network|amount|nonce|signer)$/.exec(key);
+    const own = /^payment\.(payer|network|amount|nonce|signer|sentAt)(?:([+-])(\d+))?$/.exec(key);
     if (own) {
       const value = res.payment?.[own[1] as "payer"];
       if (value === undefined) throw new NotEvaluable(`${match}: this step recorded no ${own[1]}`);
-      return value;
+      if (!own[2]) return value;
+      if (!/^\d+$/.test(value)) throw new NotEvaluable(`${match}: ${own[1]} is not a number`);
+      const offset = BigInt(own[3]!);
+      return (own[2] === "-" ? BigInt(value) - offset : BigInt(value) + offset).toString();
     }
     if (key.startsWith("requirements.")) {
       const value = res.requirement?.[key.slice("requirements.".length)];
@@ -73,7 +89,7 @@ function resolveExpectation(a: Assertion, res: StepResponse, steps?: Map<string,
         if (!res.requirement) throw new NotEvaluable("${requirements}: no requirements were recorded");
         return res.requirement;
       }
-      return value.replace(/\$\{([a-zA-Z0-9.-]+)\}/g, (match, key: string) => lookup(key, match));
+      return value.replace(/\$\{([a-zA-Z0-9.+-]+)\}/g, (match, key: string) => lookup(key, match));
     }
     if (Array.isArray(value)) return value.map(visit);
     if (value !== null && typeof value === "object") {
@@ -394,12 +410,20 @@ export function evaluateAssertion(
         if (a.measure !== "balanceDelta") {
           throw new NotEvaluable("authorizationUsed is not implemented yet");
         }
+        if (a.chain === "alternate" && !config.alternateNetwork) {
+          return {
+            ...base,
+            status: "SKIP",
+            message: "the config has no alternateNetwork, so balances on a second chain can't be read",
+          };
+        }
         const snap = res.balances;
         if (!snap) throw new NotEvaluable("no balance snapshot was taken for this step");
-        const before = snap.before[a.account];
-        const after = snap.after[a.account];
+        const key = balanceKey(a.account, a.chain);
+        const before = snap.before[key];
+        const after = snap.after[key];
         if (before === undefined || after === undefined) {
-          throw new NotEvaluable(`no balance was read for ${a.account}`);
+          throw new NotEvaluable(`no balance was read for ${key}`);
         }
         const delta = (BigInt(after) - BigInt(before)).toString();
         check = evaluateExpectation(delta, resolveExpectation(a, res, steps)!);

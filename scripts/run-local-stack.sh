@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the whole suite on the local chain:
-#   anvil -> TestUSDC (setup-local.sh) -> verifying facilitator (:4022)
+#   anvil (:8545) and a second anvil (:8546, chain 31338) -> TestUSDC on both (setup-local.sh)
+#   -> verifying facilitator (:4022, settles on both chains)
 #   -> mock facilitator (:4023, passes through to :4022 unless a test scripts it)
 #   -> official @x402/hono server (:4021, pointed at the mock)
 # then the suite against the server, the facilitator, and the official client.
@@ -31,9 +32,12 @@ wait_for() {
 
 anvil --silent > "$LOGS/anvil.log" 2>&1 &
 pids+=($!)
+anvil --silent --port 8546 --chain-id 31338 > "$LOGS/anvil-31338.log" 2>&1 &
+pids+=($!)
 for _ in $(seq 1 30); do cast block-number > /dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 30); do cast block-number --rpc-url http://127.0.0.1:8546 > /dev/null 2>&1 && break; sleep 1; done
 
-bash scripts/setup-local.sh
+ALT_RPC=http://127.0.0.1:8546 bash scripts/setup-local.sh
 set -a
 # shellcheck disable=SC1091
 . ./.env.local
@@ -41,6 +45,10 @@ set +a
 # The server config hard-codes where the second token lands on a fresh Anvil. Fail loudly if it moved.
 if ! grep -qi "\"alternateAsset\": \"$X402_LOCAL_ALT_TOKEN\"" configs/implementations/official-typescript-hono-local.json; then
   echo "Second token deployed to $X402_LOCAL_ALT_TOKEN, but official-typescript-hono-local.json names another alternateAsset." >&2
+  exit 1
+fi
+if ! grep -q "\"network\": \"$X402_LOCAL_ALT_NETWORK\", \"rpcUrl\": \"$X402_LOCAL_ALT_RPC_URL\"" configs/implementations/official-typescript-hono-local.json; then
+  echo "Second chain is $X402_LOCAL_ALT_NETWORK at $X402_LOCAL_ALT_RPC_URL, but official-typescript-hono-local.json names another alternateNetwork." >&2
   exit 1
 fi
 # Anvil account 4, the "wrong signer" for SRV-10. Public test key, local use only.

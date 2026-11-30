@@ -64,6 +64,13 @@ export function decodeBase64Json(
 
 const show = (v: unknown) => JSON.stringify(v);
 
+/** A whole number given as a number or a string of digits, as uint256 fields are in x402 payloads. */
+function wholeNumber(v: unknown): bigint | undefined {
+  if (typeof v === "number" && Number.isInteger(v)) return BigInt(v);
+  if (typeof v === "string" && /^-?\d+$/.test(v)) return BigInt(v);
+  return undefined;
+}
+
 /** What an expectation may need from the implementation config. */
 export interface ExpectContext {
   /** Values of the config's network:* features, without the "network:" prefix. */
@@ -114,6 +121,19 @@ export function evaluateExpectation(actual: unknown, expect: Expectation, ctx?: 
   }
   if (expect.max !== undefined && !(typeof actual === "number" && actual <= expect.max)) {
     failures.push(`expected <= ${expect.max}, got ${show(actual)}`);
+  }
+  for (const [name, bound] of [
+    ["atLeast", expect.atLeast],
+    ["atMost", expect.atMost],
+  ] as const) {
+    if (bound === undefined) continue;
+    const a = wholeNumber(actual);
+    const b = wholeNumber(bound);
+    if (b === undefined) {
+      failures.push(`${name} bound ${show(bound)} is not a whole number`);
+    } else if (a === undefined || (name === "atLeast" ? a < b : a > b)) {
+      failures.push(`expected ${name === "atLeast" ? ">=" : "<="} ${b}, got ${show(actual)}`);
+    }
   }
   if (
     expect.pattern !== undefined &&

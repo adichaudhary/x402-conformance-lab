@@ -15,6 +15,10 @@ export interface Expectation {
   notOneOf?: unknown[];
   min?: number;
   max?: number;
+  /** Whole number (or a string of digits) at least this value. Strings may use placeholders. */
+  atLeast?: number | string;
+  /** Whole number (or a string of digits) at most this value. Strings may use placeholders. */
+  atMost?: number | string;
   pattern?: string;
   /** The value must be a network the implementation config declares in a network:* feature. */
   supportedNetwork?: boolean;
@@ -133,6 +137,8 @@ export interface OnchainAssertion extends AssertionBase {
   measure: "balanceDelta" | "authorizationUsed";
   account: string;
   asset?: string;
+  /** offered (default): the chain of the selected requirements. alternate: the config's alternateNetwork. */
+  chain?: "offered" | "alternate";
   expect: Expectation;
 }
 

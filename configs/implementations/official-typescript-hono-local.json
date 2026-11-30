@@ -14,6 +14,7 @@
   "wallet": { "privateKeyEnv": "X402_TEST_PRIVATE_KEY", "otherPrivateKeyEnv": "X402_TEST_OTHER_PRIVATE_KEY" },
   "facilitatorAddress": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
   "alternateAsset": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0",
+  "alternateNetwork": { "network": "eip155:31338", "rpcUrl": "http://127.0.0.1:8546" },
   "mockFacilitator": { "controlUrl": "http://localhost:4023" },
   "requestTimeoutMs": 30000,
   "notes": "Start anvil, then: npm run chain:setup, npm run facilitator, npm run mock:facilitator -- --upstream http://localhost:4022, npm run impl:hono. See docs/LOCAL_CHAIN.md."

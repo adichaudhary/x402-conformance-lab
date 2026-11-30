@@ -37,6 +37,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 interface Captured {
   headers: Record<string, string>;
+  /** Unix seconds when the paid request arrived. */
+  at: number;
 }
 
 function startHarness(
@@ -53,6 +55,7 @@ function startHarness(
     }
     captured.push({
       headers: Object.fromEntries(Object.entries(c.req.header()).map(([k, v]) => [k.toLowerCase(), v])),
+      at: Math.floor(Date.now() / 1000),
     });
     const accepted = paymentRequired.accepts as Record<string, unknown>[];
     return c.json({ data: CLIENT_PAID_CONTENT_MARKER }, 200, {
@@ -147,6 +150,7 @@ export async function runClientStep(step: Step, config: ImplementationConfig): P
       network: String(accepted.network ?? ""),
       amount: String(auth.value ?? ""),
       nonce: String(auth.nonce ?? ""),
+      sentAt: String(captured[0]!.at),
     };
     // The offer the client says it accepted, so assertions can compare against what we offered.
     const offered = accepts.find(

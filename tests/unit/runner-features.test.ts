@@ -286,6 +286,97 @@ async function runAgainstFacilitator(ids: string[], faults: FakeFacilitatorFault
   return runTests(ids.map(test), config, fakeChain(balances));
 }
 
+describe("wrong network on a second chain (SRV-09)", () => {
+  const ASSET = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+  const OFFER = {
+    scheme: "exact",
+    network: "eip155:31337",
+    amount: "10000",
+    asset: ASSET,
+    payTo: PAY_TO,
+    maxTimeoutSeconds: 60,
+    extra: { name: "USDC", version: "2" },
+  };
+  const ALT = { network: "eip155:31338", rpcUrl: "http://127.0.0.1:8546" };
+
+  /**
+   * Settles on whichever chain the payment names, as a facilitator serving both chains would.
+   * checksNetwork false: the server compares everything in accepted except the network.
+   */
+  function twoChainServer(ledger: Map<string, bigint>, checksNetwork: boolean) {
+    const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64");
+    const required = { x402Version: 2, resource: { url: "http://x/paid" }, accepts: [OFFER] };
+    const app = new Hono();
+    app.get("/paid", async (c) => {
+      const header = c.req.header("PAYMENT-SIGNATURE");
+      if (!header) return c.json(required, 402, { "PAYMENT-REQUIRED": encode(required) });
+      const payment = JSON.parse(Buffer.from(header, "base64").toString());
+      const accepted = payment.accepted;
+      const offered = Object.entries(OFFER).every(
+        ([k, v]) => (k === "network" && !checksNetwork) || JSON.stringify(accepted[k]) === JSON.stringify(v),
+      );
+      const reason = offered ? await checkPayment(payment, accepted) : "no matching offer";
+      if (reason)
+        return c.json({ ...required, error: reason }, 402, { "PAYMENT-REQUIRED": encode(required) });
+      const auth = payment.payload.authorization;
+      const from = `${accepted.network}|${String(auth.from).toLowerCase()}`;
+      const to = `${accepted.network}|${String(auth.to).toLowerCase()}`;
+      ledger.set(from, (ledger.get(from) ?? 0n) - BigInt(auth.value));
+      ledger.set(to, (ledger.get(to) ?? 0n) + BigInt(auth.value));
+      return c.json({ data: MOCK_PAID_CONTENT_MARKER }, 200, {
+        "PAYMENT-RESPONSE": encode({
+          success: true,
+          transaction: `0x${"22".repeat(32)}`,
+          network: accepted.network,
+        }),
+      });
+    });
+    return app;
+  }
+
+  async function run(checksNetwork: boolean, withAlt: boolean) {
+    const ledger = new Map<string, bigint>([
+      [`eip155:31337|${PAYER}`, 1_000_000n],
+      [`eip155:31338|${PAYER}`, 1_000_000n],
+    ]);
+    const port = await listen(twoChainServer(ledger, checksNetwork).fetch);
+    const deps: RunnerDeps = {
+      balanceOf: async (_asset, account, rpcUrl) =>
+        ledger.get(`${rpcUrl === ALT.rpcUrl ? ALT.network : "eip155:31337"}|${account.toLowerCase()}`) ?? 0n,
+      sleep: async () => {},
+    };
+    const config = serverConfig(port, withAlt ? { alternateNetwork: ALT } : {});
+    return (await runTests([test("SRV-09")], config, deps)).results[0]!;
+  }
+
+  it("fails a server that settles a payment for a chain it never offered", async () => {
+    const result = await run(false, true);
+    const status = (id: string) => result.assertions.find((a) => a.id === id)?.status;
+    expect(result.status).toBe("FAIL");
+    expect(status("network-not-2xx")).toBe("FAIL");
+    expect(status("network-other-chain-payto-unchanged")).toBe("FAIL");
+    // The offered chain is untouched, which is why the old checks alone could not catch this.
+    expect(status("network-payto-unchanged")).toBe("PASS");
+    expect(status("asset-not-2xx")).toBe("PASS");
+  });
+
+  it("passes a server that checks the network", async () => {
+    const result = await run(true, true);
+    expect(result.status).toBe("PASS");
+    expect(result.assertions.find((a) => a.id === "network-other-chain-payto-unchanged")?.status).toBe(
+      "PASS",
+    );
+  });
+
+  it("skips the second-chain checks when the config has no alternateNetwork", async () => {
+    const result = await run(true, false);
+    expect(result.status).toBe("PASS");
+    expect(result.assertions.find((a) => a.id === "network-other-chain-payto-unchanged")?.status).toBe(
+      "SKIP",
+    );
+  });
+});
+
 describe("facilitator settlement (FAC-05, FAC-06)", () => {
   it("passes for a facilitator that settles once, exactly", async () => {
     const report = await runAgainstFacilitator(["FAC-05", "FAC-06"]);
@@ -533,8 +624,9 @@ describe("client role (CLI-01, CLI-02)", () => {
     expect(validateReport(report)).toEqual([]);
   }, 60_000);
 
-  it("fails CLI-01 for a client whose signature does not match the offer", async () => {
-    // Pays the right amount to the right wallet, but the signature is junk.
+  // Pays the right amount to the right wallet, but the signature is junk.
+  // validAfter and validBefore are JavaScript expressions over now (unix seconds).
+  function junkClient(validAfter = "now - 600", validBefore = "now + 60"): string[] {
     const script = `(async () => {
       const url = process.env.X402_RESOURCE_URL;
       const first = await fetch(url);
@@ -549,8 +641,8 @@ describe("client role (CLI-01, CLI-02)", () => {
             from: "${PAYER}",
             to: offer.payTo,
             value: offer.amount,
-            validAfter: String(now - 600),
-            validBefore: String(now + 60),
+            validAfter: String(${validAfter}),
+            validBefore: String(${validBefore}),
             nonce: "0x" + require("node:crypto").randomBytes(32).toString("hex"),
           },
         },
@@ -558,11 +650,27 @@ describe("client role (CLI-01, CLI-02)", () => {
       const header = Buffer.from(JSON.stringify(payload)).toString("base64");
       await (await fetch(url, { headers: { "PAYMENT-SIGNATURE": header } })).text();
     })();`;
-    const report = await runTests([test("CLI-01")], clientConfig(["node", "-e", script]));
+    return ["node", "-e", script];
+  }
+
+  it("fails CLI-01 for a client whose signature does not match the offer", async () => {
+    const report = await runTests([test("CLI-01")], clientConfig(junkClient()));
     const result = report.results[0]!;
     expect(result.status).toBe("FAIL");
     expect(result.assertions.find((a) => a.id === "signature-valid")?.status).toBe("FAIL");
     expect(result.assertions.find((a) => a.id === "pays-amount")?.status).toBe("PASS");
+  }, 30_000);
+
+  it("fails CLI-01 for a client that sends an expired or not-yet-valid payment", async () => {
+    const expired = (await runTests([test("CLI-01")], clientConfig(junkClient("now - 600", "now - 10"))))
+      .results[0]!;
+    expect(expired.assertions.find((a) => a.id === "valid-before-open")?.status).toBe("FAIL");
+    expect(expired.assertions.find((a) => a.id === "valid-after-started")?.status).toBe("PASS");
+
+    const early = (await runTests([test("CLI-01")], clientConfig(junkClient("now + 300", "now + 600"))))
+      .results[0]!;
+    expect(early.assertions.find((a) => a.id === "valid-after-started")?.status).toBe("FAIL");
+    expect(early.assertions.find((a) => a.id === "valid-before-open")?.status).toBe("PASS");
   }, 30_000);
 
   it("fails for a client that never pays", async () => {

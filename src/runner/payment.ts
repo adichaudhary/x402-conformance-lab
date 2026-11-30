@@ -138,13 +138,19 @@ export interface PlaceholderValues {
   otherAddress?: Address;
   /** A second EIP-3009 token the payer holds (config alternateAsset). */
   alternateAsset?: string;
+  /** A second chain the payer holds the offered asset on (config alternateNetwork.network). */
+  alternateNetwork?: string;
 }
+
+/** Stand-in for ${alternateNetwork} when the config names no second chain: Base Sepolia. */
+export const FALLBACK_ALTERNATE_NETWORK = "eip155:84532";
 
 /** Stand-in for ${alternateAsset} when the config names no second token: an address with no contract. */
 export const NO_CONTRACT_ASSET = "0x000000000000000000000000000000000000dEaD";
 
 /**
- * Expands ${now}, ${now+N}, ${now-N}, ${wallet.other}, ${alternateAsset} and ${requirements.<field>}
+ * Expands ${now}, ${now+N}, ${now-N}, ${wallet.other}, ${alternateAsset}, ${alternateNetwork}
+ * and ${requirements.<field>}
  * in a modification value.
  */
 export function expandPlaceholders(value: unknown, ctx: PlaceholderValues): unknown {
@@ -156,6 +162,7 @@ export function expandPlaceholders(value: unknown, ctx: PlaceholderValues): unkn
       return (time[1] === "-" ? ctx.now - offset : ctx.now + offset).toString();
     }
     if (key === "alternateAsset") return ctx.alternateAsset ?? NO_CONTRACT_ASSET;
+    if (key === "alternateNetwork") return ctx.alternateNetwork ?? FALLBACK_ALTERNATE_NETWORK;
     if (key === "wallet.other") {
       if (!ctx.otherAddress) throw new Error("the wallet.other placeholder needs wallet.otherPrivateKeyEnv");
       return ctx.otherAddress;
@@ -270,7 +277,7 @@ export async function createPaymentSignature(
   spec: PaymentSpec,
   account: PrivateKeyAccount,
   otherAccount?: PrivateKeyAccount,
-  alternateAsset?: string,
+  alternates: { asset?: string; network?: string } = {},
 ): Promise<SignedPayment> {
   const paymentRequired = paymentRequiredFrom(required);
   const requirement = selectRequirement(paymentRequired.accepts, spec.select);
@@ -300,7 +307,13 @@ export async function createPaymentSignature(
     throw new Error("signatureVariant different-key needs wallet.otherPrivateKeyEnv");
   }
   if (signing === "before-modifications") await signAuthorization(payload, signer);
-  const ctx: PlaceholderValues = { now, requirement, otherAddress: otherAccount?.address, alternateAsset };
+  const ctx: PlaceholderValues = {
+    now,
+    requirement,
+    otherAddress: otherAccount?.address,
+    alternateAsset: alternates.asset,
+    alternateNetwork: alternates.network,
+  };
   for (const mod of modifications) applyModification(payload, mod, ctx);
   if (signing === "after-modifications") await signAuthorization(payload, signer);
   if (spec.signatureVariant === "flip-byte") {

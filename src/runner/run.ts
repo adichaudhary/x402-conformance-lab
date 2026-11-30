@@ -1,6 +1,6 @@
 import { getAddress, type Address } from "viem";
 import { SPEC_COMMIT, SUITE_VERSION } from "../version.js";
-import { evaluateAssertion, type StepResponse } from "./assertions.js";
+import { balanceKey, evaluateAssertion, type StepResponse } from "./assertions.js";
 import { readErc20Balance } from "./chain.js";
 import { runClientStep } from "./client.js";
 import { missingFeatures, type ImplementationConfig } from "./config.js";
@@ -12,8 +12,11 @@ import type { AssertionResult, MockFacilitatorScript, Step, TestDefinition, Test
 export { SetupError } from "./setup-error.js";
 
 export interface RunnerDeps {
-  /** ERC-20 `balanceOf`. Defaults to Anvil at `X402_RPC_URL` or `http://127.0.0.1:8545`. */
-  balanceOf?: (asset: Address, account: Address) => Promise<bigint>;
+  /**
+   * ERC-20 `balanceOf`. rpcUrl is set for the config's alternateNetwork and undefined for the
+   * offered chain, which defaults to Anvil at `X402_RPC_URL` or `http://127.0.0.1:8545`.
+   */
+  balanceOf?: (asset: Address, account: Address, rpcUrl?: string) => Promise<bigint>;
   /** Used for `waitForSettlementMs`. Defaults to a real delay. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -29,7 +32,7 @@ export interface Report {
 }
 
 interface ResolvedDeps {
-  balanceOf: (asset: Address, account: Address) => Promise<bigint>;
+  balanceOf: (asset: Address, account: Address, rpcUrl?: string) => Promise<bigint>;
   sleep: (ms: number) => Promise<void>;
 }
 
@@ -110,7 +113,14 @@ function stepIdOf(def: TestDefinition, step: string | undefined): string {
   return step ?? def.input.steps[def.input.steps.length - 1]!.id;
 }
 
-/** Accounts named by this step's balanceDelta assertions, and the token to read. */
+/** One balance to read: key is how assertions find it ("payTo", or "alternate:payTo" on the second chain). */
+interface BalanceRead {
+  key: string;
+  account: Address;
+  rpcUrl?: string;
+}
+
+/** Balances named by this step's balanceDelta assertions, and the token to read. */
 function balanceReads(
   def: TestDefinition,
   config: ImplementationConfig,
@@ -118,38 +128,47 @@ function balanceReads(
   payer: Address,
   payTo: string,
   asset: string,
-): { accounts: Map<string, Address>; asset: Address } {
-  const accounts = new Map<string, Address>();
+): { reads: BalanceRead[]; asset: Address } {
+  const reads = new Map<string, BalanceRead>();
   const assets = new Set<string>();
   for (const a of def.assertions) {
     if (a.target !== "onchain" || a.measure !== "balanceDelta" || stepIdOf(def, a.step) !== stepId) continue;
+    // Without a second chain in the config these checks are SKIPped, so there is nothing to read.
+    if (a.chain === "alternate" && !config.alternateNetwork) continue;
     if (a.asset) assets.add(a.asset);
+    let account: Address;
     if (a.account === "facilitator") {
       if (!config.facilitatorAddress) {
         throw new SetupError("facilitator balance checks need facilitatorAddress in the config", stepId);
       }
-      accounts.set("facilitator", getAddress(config.facilitatorAddress));
-    } else if (a.account === "payer") accounts.set("payer", payer);
-    else if (a.account === "payTo") accounts.set("payTo", getAddress(payTo));
-    else accounts.set(a.account, getAddress(a.account));
+      account = getAddress(config.facilitatorAddress);
+    } else if (a.account === "payer") account = payer;
+    else if (a.account === "payTo") account = getAddress(payTo);
+    else account = getAddress(a.account);
+    const key = balanceKey(a.account, a.chain);
+    reads.set(key, {
+      key,
+      account,
+      ...(a.chain === "alternate" ? { rpcUrl: config.alternateNetwork!.rpcUrl } : {}),
+    });
   }
   if (assets.size > 1)
     throw new SetupError("on-chain assertions for this step name different assets", stepId);
-  return { accounts, asset: getAddress([...assets][0] ?? asset) };
+  return { reads: [...reads.values()], asset: getAddress([...assets][0] ?? asset) };
 }
 
 async function snapshotBalances(
-  accounts: Map<string, Address>,
+  reads: BalanceRead[],
   asset: Address,
   balanceOf: ResolvedDeps["balanceOf"],
   stepId: string,
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const [name, account] of accounts) {
+  for (const { key, account, rpcUrl } of reads) {
     try {
-      out[name] = (await balanceOf(asset, account)).toString();
+      out[key] = (await balanceOf(asset, account, rpcUrl)).toString();
     } catch (err) {
-      throw new SetupError(`balance of ${name} (${account}) failed: ${(err as Error).message}`, stepId);
+      throw new SetupError(`balance of ${key} (${account}) failed: ${(err as Error).message}`, stepId);
     }
   }
   return out;
@@ -265,7 +284,10 @@ async function sendStep(
           p.signatureVariant === "different-key" ||
           (p.modifications ?? []).some((m) => JSON.stringify(m.value ?? "").includes("${wallet.other}"));
         const other = needsOther ? signingAccount(config.wallet?.otherPrivateKeyEnv) : undefined;
-        signed = await createPaymentSignature(required, p, payer, other, config.alternateAsset);
+        signed = await createPaymentSignature(required, p, payer, other, {
+          asset: config.alternateAsset,
+          network: config.alternateNetwork?.network,
+        });
       } catch (err) {
         throw new SetupError((err as Error).message, step.id);
       }
@@ -293,8 +315,8 @@ async function sendStep(
     ? balanceReads(def, config, step.id, signed.payer, signed.requirement.payTo, signed.requirement.asset)
     : undefined;
   const before =
-    reads && reads.accounts.size > 0
-      ? await snapshotBalances(reads.accounts, reads.asset, deps.balanceOf, step.id)
+    reads && reads.reads.length > 0
+      ? await snapshotBalances(reads.reads, reads.asset, deps.balanceOf, step.id)
       : undefined;
 
   const copies = step.concurrency ?? 1;
@@ -312,7 +334,7 @@ async function sendStep(
 
   if (step.waitForSettlementMs) await deps.sleep(step.waitForSettlementMs);
   const after = before
-    ? await snapshotBalances(reads!.accounts, reads!.asset, deps.balanceOf, step.id)
+    ? await snapshotBalances(reads!.reads, reads!.asset, deps.balanceOf, step.id)
     : undefined;
 
   const extra: Partial<StepResponse> = {

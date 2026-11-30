@@ -30,6 +30,11 @@ export interface ImplementationConfig {
   facilitatorAddress?: string;
   /** A second EIP-3009 token, with the same name and version, that the payer holds. Used by ${alternateAsset}. */
   alternateAsset?: string;
+  /**
+   * A second chain where the offered asset exists at the same address with the same name and
+   * version, and the payer holds it. SRV-09 pays on it with ${alternateNetwork}.
+   */
+  alternateNetwork?: { network: string; rpcUrl: string };
   mockFacilitator?: { controlUrl: string };
   client?: { command: string[]; timeoutMs?: number };
   requestTimeoutMs?: number;

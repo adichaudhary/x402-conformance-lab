@@ -15,7 +15,8 @@ This is what the `End to end (local chain)` CI job runs. It starts:
 | Port | What                                                                                                           |
 | ---- | -------------------------------------------------------------------------------------------------------------- |
 | 8545 | Anvil, with TestUSDC deployed by `scripts/setup-local.sh` and the payer funded with 1000 USDC                  |
-| 4022 | The verifying facilitator (`src/facilitator`, built on the official `@x402/core` and `@x402/evm`)              |
+| 8546 | A second Anvil (chain 31338) with TestUSDC at the same address. SRV-09 pays on it to test the network check    |
+| 4022 | The verifying facilitator (`src/facilitator`, built on the official `@x402/core` and `@x402/evm`), both chains |
 | 4023 | The mock facilitator (`src/mocks/facilitator`). It passes through to 4022 unless a test scripts a fault        |
 | 4021 | The official `@x402/hono` server (`implementations/official-typescript-hono`), pointed at the mock facilitator |
 
