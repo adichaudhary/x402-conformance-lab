@@ -38,6 +38,24 @@ describe("compatibility grid", () => {
     expect(md).toContain("| **SRV-07** Title SRV-07 |  | 🟡 FAIL (advisory) |");
   });
 
+  it("splits the grid by role and counts only each role's own tests", () => {
+    const fac = { ...result("FAC-01", "PASS"), role: "facilitator" as const };
+    const md = formatCompatGrid([
+      report("srv", [result("SRV-01", "PASS"), { ...fac, status: "SKIP" }]),
+      {
+        ...report("fac", [{ ...result("SRV-01", "SKIP") }, fac]),
+        implementation: { name: "fac", role: "facilitator", url: "http://y" },
+      },
+    ]);
+    expect(md).toContain("### Servers");
+    expect(md).toContain("| Test | srv |");
+    expect(md).toContain("### Facilitators");
+    expect(md).toContain("| Test | fac |");
+    expect(md).toContain("| **FAC-01** Title FAC-01 | ✅ PASS |");
+    expect(md).not.toContain("| **FAC-01** Title FAC-01 | ➖ SKIP");
+    expect(md).toContain("- **srv** (server): 1 of 1 pass, 0 fail, 0 advisory fail, 0 skip, 0 error");
+  });
+
   it("handles no reports", () => {
     expect(formatCompatGrid([])).toContain("No reports found");
   });
