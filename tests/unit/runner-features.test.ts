@@ -2,6 +2,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getAddress, recoverTypedDataAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createOfficialHonoApp,
@@ -153,15 +154,100 @@ describe("concurrency (SRV-14)", () => {
   });
 });
 
-/** A facilitator that settles on a fake ledger. `doubleSpend` lets a nonce settle twice. */
-function fakeFacilitator(balances: Map<string, bigint>, doubleSpend = false) {
+interface FakeFacilitatorFaults {
+  /** Lets a nonce settle twice. */
+  doubleSpend?: boolean;
+  /** /verify marks the nonce used, so a verified payment can no longer settle. */
+  verifyConsumes?: boolean;
+  /** /verify approves everything without checking. */
+  approveAll?: boolean;
+}
+
+interface FakePayload {
+  payload: {
+    signature: Hex;
+    authorization: {
+      from: string;
+      to: string;
+      value: string;
+      validAfter: string;
+      validBefore: string;
+      nonce: Hex;
+    };
+  };
+}
+interface FakeRequirements {
+  network: string;
+  amount: string;
+  asset: string;
+  payTo: string;
+  extra: { name: string; version: string };
+}
+
+/** Checks an exact EIP-3009 payment the way section 9 of the spec names the failures. */
+async function checkPayment(paymentPayload: FakePayload, req: FakeRequirements): Promise<string | undefined> {
+  const auth = paymentPayload.payload.authorization;
+  const signer = await recoverTypedDataAddress({
+    domain: {
+      name: req.extra.name,
+      version: req.extra.version,
+      chainId: Number(String(req.network).split(":")[1]),
+      verifyingContract: getAddress(req.asset),
+    },
+    types: {
+      TransferWithAuthorization: [
+        { name: "from", type: "address" },
+        { name: "to", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" },
+        { name: "nonce", type: "bytes32" },
+      ],
+    },
+    primaryType: "TransferWithAuthorization",
+    message: {
+      from: getAddress(auth.from),
+      to: getAddress(auth.to),
+      value: BigInt(auth.value),
+      validAfter: BigInt(auth.validAfter),
+      validBefore: BigInt(auth.validBefore),
+      nonce: auth.nonce,
+    },
+    signature: paymentPayload.payload.signature,
+  }).catch(() => undefined);
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  if (!signer || signer.toLowerCase() !== String(auth.from).toLowerCase()) {
+    return "invalid_exact_evm_payload_signature";
+  }
+  if (String(auth.to).toLowerCase() !== String(req.payTo).toLowerCase()) {
+    return "invalid_exact_evm_payload_recipient_mismatch";
+  }
+  if (BigInt(auth.validBefore) <= now) return "invalid_exact_evm_payload_authorization_valid_before";
+  if (BigInt(auth.validAfter) > now) return "invalid_exact_evm_payload_authorization_valid_after";
+  if (BigInt(auth.value) !== BigInt(req.amount))
+    return "invalid_exact_evm_payload_authorization_value_mismatch";
+  return undefined;
+}
+
+/** A facilitator that verifies for real and settles on a fake ledger. */
+function fakeFacilitator(balances: Map<string, bigint>, faults: FakeFacilitatorFaults = {}) {
   const used = new Set<string>();
   const app = new Hono();
+  app.post("/verify", async (c) => {
+    const { paymentPayload, paymentRequirements } = await c.req.json();
+    const auth = paymentPayload.payload.authorization;
+    const reason = faults.approveAll ? undefined : await checkPayment(paymentPayload, paymentRequirements);
+    if (reason) return c.json({ isValid: false, invalidReason: reason, payer: auth.from });
+    if (faults.verifyConsumes) used.add(auth.nonce);
+    return c.json({ isValid: true, payer: auth.from });
+  });
   app.post("/settle", async (c) => {
     const { paymentPayload, paymentRequirements } = await c.req.json();
     const auth = paymentPayload.payload.authorization;
     const network = paymentRequirements.network as string;
-    if (used.has(auth.nonce) && !doubleSpend) {
+    const reason = await checkPayment(paymentPayload, paymentRequirements);
+    if (reason) return c.json({ success: false, errorReason: reason, transaction: "", network });
+    if (used.has(auth.nonce) && !faults.doubleSpend) {
       return c.json({ success: false, errorReason: "invalid_transaction_state", transaction: "", network });
     }
     used.add(auth.nonce);
@@ -174,15 +260,15 @@ function fakeFacilitator(balances: Map<string, bigint>, doubleSpend = false) {
   return app;
 }
 
-async function runAgainstFacilitator(ids: string[], doubleSpend = false) {
+async function runAgainstFacilitator(ids: string[], faults: FakeFacilitatorFaults = {}) {
   const balances = new Map<string, bigint>([[PAYER, 1_000_000n]]);
-  const port = await listen(fakeFacilitator(balances, doubleSpend).fetch);
+  const port = await listen(fakeFacilitator(balances, faults).fetch);
   const config = parseConfig({
     name: "fake-facilitator",
     role: "facilitator",
     url: `http://localhost:${port}`,
     features: ["scheme:exact", "network:eip155:31337", "chain:local"],
-    wallet: { privateKeyEnv: "X402_TEST_PRIVATE_KEY" },
+    wallet: { privateKeyEnv: "X402_TEST_PRIVATE_KEY", otherPrivateKeyEnv: "X402_TEST_OTHER_PRIVATE_KEY" },
     facilitatorAddress: FACILITATOR,
     facilitator: {
       paymentRequirements: {
@@ -210,10 +296,58 @@ describe("facilitator settlement (FAC-05, FAC-06)", () => {
   });
 
   it("FAC-06 fails for a facilitator that settles the same payment twice", async () => {
-    const report = await runAgainstFacilitator(["FAC-06"], true);
+    const report = await runAgainstFacilitator(["FAC-06"], { doubleSpend: true });
     const result = report.results[0]!;
     expect(result.status).toBe("FAIL");
     expect(result.assertions.find((a) => a.id === "again-payto-unchanged")?.status).toBe("FAIL");
+  });
+});
+
+describe("facilitator verification and failures (FAC-03, FAC-04, FAC-07)", () => {
+  it("pass for a facilitator that verifies correctly", async () => {
+    const report = await runAgainstFacilitator(["FAC-03", "FAC-04", "FAC-07"]);
+    expect(report.results.map((r) => [r.testId, r.status, r.warnings ?? []])).toEqual([
+      ["FAC-03", "PASS", []],
+      ["FAC-04", "PASS", []],
+      ["FAC-07", "PASS", []],
+    ]);
+    expect(validateReport(report)).toEqual([]);
+  });
+
+  it("FAC-03 fails for a facilitator that approves everything", async () => {
+    const report = await runAgainstFacilitator(["FAC-03"], { approveAll: true });
+    const failed = report.results[0]!.assertions.filter((a) => a.status === "FAIL").map((a) => a.id);
+    expect(report.results[0]!.status).toBe("FAIL");
+    expect(failed).toContain("bad-signature-rejected");
+    expect(failed).toContain("wrong-amount-rejected");
+  });
+
+  it("FAC-04 fails when /verify uses up the payment", async () => {
+    const report = await runAgainstFacilitator(["FAC-04"], { verifyConsumes: true });
+    const result = report.results[0]!;
+    expect(result.status).toBe("FAIL");
+    expect(result.assertions.find((a) => a.id === "settle-succeeds")?.status).toBe("FAIL");
+  });
+});
+
+describe("version, overpayment and not-yet-valid tests (SRV-05, SRV-07, SRV-12)", () => {
+  it("pass for a server that rejects every payment", async () => {
+    const report = await runAgainstMockServer(["SRV-05", "SRV-07", "SRV-12"]);
+    expect(report.results.map((r) => [r.testId, r.status])).toEqual([
+      ["SRV-05", "PASS"],
+      ["SRV-07", "PASS"],
+      ["SRV-12", "PASS"],
+    ]);
+    expect(validateReport(report)).toEqual([]);
+  });
+
+  it("fail for a server that accepts anything", async () => {
+    const report = await runAgainstMockServer(["SRV-05", "SRV-07", "SRV-12"], ["accept-payment"]);
+    expect(report.results.map((r) => [r.testId, r.status])).toEqual([
+      ["SRV-05", "FAIL"],
+      ["SRV-07", "FAIL"],
+      ["SRV-12", "FAIL"],
+    ]);
   });
 });
 

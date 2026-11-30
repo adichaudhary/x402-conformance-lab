@@ -1,0 +1,149 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-07",
+  "title": "Overpayment is rejected",
+  "role": "server",
+  "specArea": "payment-validation",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L596",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L75-L81",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L174-L201"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": true,
+  "advisoryReason": "The core error list says the amount must exactly match, and the reference facilitator checks equality. But scheme_exact_evm.md says the authorization must meet (EIP-3009) or cover (Permit2) the amount, which reads like greater-or-equal. Open question 2 in docs/SPEC_AUDIT.md.",
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Pay 1 atomic unit more than the price, with a correctly signed EIP-3009 authorization. Two variants: the client claims the higher amount in accepted, or the client copies accepted unchanged and only signs for more.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "overpay-claimed",
+        "description": "accepted.amount and authorization.value are both price plus 1. accepted matches none of the server's offers.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/accepted/amount", "op": "add", "value": "1" },
+            { "path": "/payload/authorization/value", "op": "add", "value": "1" }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      },
+      {
+        "id": "overpay-hidden",
+        "description": "accepted is copied unchanged, but authorization.value is price plus 1. Only verification of the signed authorization catches this.",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [{ "path": "/payload/authorization/value", "op": "add", "value": "1" }],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "The server rejects both payments with 402, returns no paid content and no successful PAYMENT-RESPONSE, and no tokens move. The exact scheme charges exactly the price, never more.",
+  "assertions": [
+    {
+      "id": "claimed-not-2xx",
+      "target": "httpStatus",
+      "step": "overpay-claimed",
+      "description": "Claimed overpayment is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "claimed-no-paid-content",
+      "target": "body",
+      "step": "overpay-claimed",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "claimed-no-success-receipt",
+      "target": "header",
+      "step": "overpay-claimed",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "claimed-payer-unchanged",
+      "target": "onchain",
+      "step": "overpay-claimed",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer is not charged.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "claimed-status-402",
+      "target": "httpStatus",
+      "step": "overpay-claimed",
+      "level": "should",
+      "description": "Claimed overpayment returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "hidden-not-2xx",
+      "target": "httpStatus",
+      "step": "overpay-hidden",
+      "description": "Hidden overpayment is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "hidden-no-paid-content",
+      "target": "body",
+      "step": "overpay-hidden",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "hidden-no-success-receipt",
+      "target": "header",
+      "step": "overpay-hidden",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "hidden-payer-unchanged",
+      "target": "onchain",
+      "step": "overpay-hidden",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer is not charged more than the price, or at all.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "hidden-payto-unchanged",
+      "target": "onchain",
+      "step": "overpay-hidden",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "hidden-status-402",
+      "target": "httpStatus",
+      "step": "overpay-hidden",
+      "level": "should",
+      "description": "Hidden overpayment returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    }
+  ],
+  "notes": "Like SRV-06, the hidden variant needs a facilitator that really verifies."
+}

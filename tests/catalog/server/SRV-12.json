@@ -1,0 +1,86 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-12",
+  "title": "Payment that is not valid yet is rejected",
+  "role": "server",
+  "specArea": "payment-validation",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L214-L223",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L594",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/schemes/exact/scheme_exact_evm.md?plain=1#L75-L81"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Send a correctly signed payment whose authorization only becomes valid an hour from now (validAfter in the future). Everything else matches the offer.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "not-yet-valid",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [
+            { "path": "/payload/authorization/validAfter", "op": "set", "value": "${now+3600}" }
+          ],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "The server rejects the payment with 402, does not return the paid content or a successful PAYMENT-RESPONSE, and no tokens move.",
+  "assertions": [
+    {
+      "id": "not-2xx",
+      "target": "httpStatus",
+      "description": "The payment is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "status-402",
+      "target": "httpStatus",
+      "level": "should",
+      "description": "The payment returns 402 (Payment Failed).",
+      "expect": { "equals": 402 }
+    },
+    {
+      "id": "no-success-receipt",
+      "target": "header",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "no-paid-content",
+      "target": "body",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned."
+    },
+    {
+      "id": "payto-unchanged",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "payer-unchanged",
+      "target": "onchain",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer's balance does not change.",
+      "expect": { "equals": "0" }
+    }
+  ]
+}

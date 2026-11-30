@@ -1,0 +1,143 @@
+{
+  "$schema": "../../../schemas/test-definition.schema.json",
+  "id": "SRV-05",
+  "title": "Payment with an unknown protocol version is rejected",
+  "role": "server",
+  "specArea": "payment-payload",
+  "specRef": "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L199",
+  "additionalSpecRefs": [
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L114",
+    "https://github.com/x402-foundation/x402/blob/e95b06661e1a2a8a9a21fce34cc28b9934834650/specs/x402-specification-v2.md?plain=1#L604"
+  ],
+  "severity": "high",
+  "priority": "P1",
+  "advisory": false,
+  "requires": ["scheme:exact", "network:eip155", "chain:local"],
+  "input": {
+    "scenario": "Send a correctly signed payment whose x402Version is a version that does not exist (3, then 0). Version 1 is not used, because V1 is still a defined version and dual-stack servers accept it.",
+    "setup": {
+      "facilitator": "verifying",
+      "chain": "local",
+      "payerFunding": "1000000000"
+    },
+    "steps": [
+      {
+        "id": "version-3",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [{ "path": "/x402Version", "op": "set", "value": 3 }],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      },
+      {
+        "id": "version-0",
+        "payment": {
+          "mode": "modified",
+          "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
+          "modifications": [{ "path": "/x402Version", "op": "set", "value": 0 }],
+          "signing": "after-modifications"
+        },
+        "waitForSettlementMs": 3000
+      }
+    ]
+  },
+  "expectedBehavior": "The server rejects both payments, returns no paid content and no successful PAYMENT-RESPONSE, and no tokens move. The spec has an invalid_x402_version error code but no HTTP status for it, so 400 is preferred, not required.",
+  "assertions": [
+    {
+      "id": "v3-not-2xx",
+      "target": "httpStatus",
+      "step": "version-3",
+      "description": "Version 3 is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "v3-no-paid-content",
+      "target": "body",
+      "step": "version-3",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned for version 3."
+    },
+    {
+      "id": "v3-no-success-receipt",
+      "target": "header",
+      "step": "version-3",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success for version 3.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "v3-payto-unchanged",
+      "target": "onchain",
+      "step": "version-3",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "v3-status-400",
+      "target": "httpStatus",
+      "step": "version-3",
+      "level": "should",
+      "description": "An unsupported version is a bad request (400).",
+      "expect": { "equals": 400 }
+    },
+    {
+      "id": "v0-not-2xx",
+      "target": "httpStatus",
+      "step": "version-0",
+      "description": "Version 0 is not answered with a success status.",
+      "expect": { "notOneOf": [200, 201, 202, 203, 204, 206] }
+    },
+    {
+      "id": "v0-no-paid-content",
+      "target": "body",
+      "step": "version-0",
+      "check": "paidContentAbsent",
+      "description": "Paid content is not returned for version 0."
+    },
+    {
+      "id": "v0-no-success-receipt",
+      "target": "header",
+      "step": "version-0",
+      "name": "PAYMENT-RESPONSE",
+      "decode": "base64json",
+      "path": "/success",
+      "passIfAbsent": true,
+      "description": "No PAYMENT-RESPONSE reports success for version 0.",
+      "expect": { "notEquals": true }
+    },
+    {
+      "id": "v0-payto-unchanged",
+      "target": "onchain",
+      "step": "version-0",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "description": "payTo's balance does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "v0-payer-unchanged",
+      "target": "onchain",
+      "step": "version-0",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "description": "The payer's balance does not change.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "v0-status-400",
+      "target": "httpStatus",
+      "step": "version-0",
+      "level": "should",
+      "description": "An unsupported version is a bad request (400).",
+      "expect": { "equals": 400 }
+    }
+  ],
+  "notes": "Per the spec audit, the status code is the only uncertain part, so only the 400 checks are should-level."
+}
