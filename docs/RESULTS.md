@@ -1,6 +1,6 @@
 # Results
 
-Every implementation we can run in CI, against every test for its role. These come from [this CI run](https://github.com/adichaudhary/x402-conformance-lab/actions/runs/46345993773) (commit `d29ee65`), on the local chain from [docs/LOCAL_CHAIN.md](LOCAL_CHAIN.md). The official SDKs are built from `x402-foundation/x402` at the pinned spec commit. The weekly [Conformance run](../.github/workflows/conformance.yml) workflow rebuilds this grid in its job summary.
+Every implementation we can run in CI, against every test for its role. These come from [this CI run](https://github.com/adichaudhary/x402-conformance-lab/actions/runs/46363505790) (commit `d45461f`, the alpha on main), on the local chain from [docs/LOCAL_CHAIN.md](LOCAL_CHAIN.md). The official SDKs are built from `x402-foundation/x402` at the pinned spec commit. The weekly [Conformance run](../.github/workflows/conformance.yml) workflow rebuilds this grid in its job summary.
 
 Outside implementations will be added here after their maintainers have seen their results.
 
@@ -68,4 +68,4 @@ The HTTP transport spec lists 400 for a malformed request. Live servers mostly s
 - **official-typescript-fetch-client** (@x402/fetch 2.32.0): 2 of 2 pass, 0 fail, 0 advisory fail, 0 skip, 0 error
 - **official-typescript-hono-local** (@x402/hono 2.32.0): 18 of 18 pass, 0 fail, 0 advisory fail, 0 skip, 0 error
 
-Spec `e95b066`, suite 0.0.1. ⚠️ means the test passed with should-level warnings. Advisory failures are on tests where the spec is ambiguous. SKIP means the implementation lacks a feature the test needs. ERROR means our setup could not run the test, and it does not count against the implementation.
+Spec `e95b066`, suite 0.1.0-alpha.1. ⚠️ means the test passed with should-level warnings. Advisory failures are on tests where the spec is ambiguous. SKIP means the implementation lacks a feature the test needs. ERROR means our setup could not run the test, and it does not count against the implementation.
