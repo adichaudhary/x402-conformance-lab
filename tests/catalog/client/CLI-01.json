@@ -21,7 +21,7 @@
       { "id": "second-run", "payment": { "mode": "none" } }
     ]
   },
-  "expectedBehavior": "Each run retries with a PAYMENT-SIGNATURE whose PaymentPayload is x402Version 2, whose accepted is exactly the offered entry, and whose authorization pays the offered amount to the offered payTo with a fresh 32-byte nonce.",
+  "expectedBehavior": "Each run retries with a PAYMENT-SIGNATURE whose PaymentPayload is x402Version 2, whose accepted is exactly the offered entry, and whose authorization pays the offered amount to the offered payTo with a fresh 32-byte nonce, already valid and not yet expired when it is sent.",
   "assertions": [
     {
       "id": "payment-sent",
@@ -89,6 +89,26 @@
       "path": "/payload/authorization/from",
       "description": "The signature recovers to authorization.from under the offer's EIP-712 domain (token name and version, chain id, token address). A wrong domain or a signature over different fields recovers to someone else.",
       "expect": { "equalsIgnoreCase": "${payment.signer}" }
+    },
+    {
+      "id": "valid-after-started",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/validAfter",
+      "description": "The authorization is already valid when the client sends it: validAfter is not later than the moment the suite received the payment.",
+      "expect": { "atMost": "${payment.sentAt}" }
+    },
+    {
+      "id": "valid-before-open",
+      "target": "header",
+      "step": "first-run",
+      "name": "PAYMENT-SIGNATURE",
+      "decode": "base64json",
+      "path": "/payload/authorization/validBefore",
+      "description": "The authorization has not expired when the client sends it: validBefore is later than the moment the suite received the payment.",
+      "expect": { "atLeast": "${payment.sentAt+1}" }
     },
     {
       "id": "nonce-32-bytes",

@@ -101,6 +101,16 @@
       "type": "string",
       "pattern": "^0x[0-9a-fA-F]{40}$"
     },
+    "alternateNetwork": {
+      "description": "A second EVM chain the suite can read, where the offered asset exists at the same address with the same EIP-712 name and version, and the payer holds it. SRV-09 signs a payment for this chain and checks that no tokens move on either chain, so a server that skips its own network check is caught even when its facilitator supports both chains. scripts/run-local-stack.sh starts one (eip155:31338 on port 8546). Without it, SRV-09 uses eip155:84532 and skips its second-chain balance checks.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["network", "rpcUrl"],
+      "properties": {
+        "network": { "type": "string", "pattern": "^eip155:[0-9]+$" },
+        "rpcUrl": { "type": "string", "format": "uri" }
+      }
+    },
     "facilitatorAddress": {
       "description": "Address the facilitator settles from. Lets on-chain assertions name the 'facilitator' account.",
       "type": "string",

@@ -33,11 +33,11 @@
       },
       {
         "id": "wrong-network",
-        "description": "accepted.network is Base Sepolia (eip155:84532), and the authorization is signed for that chain id.",
+        "description": "accepted.network is a second chain the payer really holds the same token on (the config's alternateNetwork), and the authorization is signed for that chain id. A facilitator that supports both chains would settle it there, so only the server's own check against its offers stops it.",
         "payment": {
           "mode": "modified",
           "select": { "scheme": "exact", "assetTransferMethod": "eip3009" },
-          "modifications": [{ "path": "/accepted/network", "op": "set", "value": "eip155:84532" }],
+          "modifications": [{ "path": "/accepted/network", "op": "set", "value": "${alternateNetwork}" }],
           "signing": "after-modifications"
         },
         "waitForSettlementMs": 3000
@@ -138,7 +138,27 @@
       "account": "payer",
       "description": "The payer's balance of the offered token does not change.",
       "expect": { "equals": "0" }
+    },
+    {
+      "id": "network-other-chain-payto-unchanged",
+      "target": "onchain",
+      "step": "wrong-network",
+      "measure": "balanceDelta",
+      "account": "payTo",
+      "chain": "alternate",
+      "description": "payTo's balance on the second chain does not change: the payment was not settled where the server never offered it.",
+      "expect": { "equals": "0" }
+    },
+    {
+      "id": "network-other-chain-payer-unchanged",
+      "target": "onchain",
+      "step": "wrong-network",
+      "measure": "balanceDelta",
+      "account": "payer",
+      "chain": "alternate",
+      "description": "The payer's balance on the second chain does not change.",
+      "expect": { "equals": "0" }
     }
   ],
-  "notes": "Without alternateAsset in the config, wrong-asset falls back to an address with no contract, which the facilitator also rejects, so a server that skips its own asset check can still pass. wrong-network has the same limit: the local facilitator does not support eip155:84532 either. Catching a server that skips only the network check would need a second chain."
+  "notes": "Both steps are strongest with the config's alternateAsset and alternateNetwork, which scripts/run-local-stack.sh sets up. Without alternateAsset, wrong-asset falls back to an address with no contract, which the facilitator also rejects, so a server that skips its own asset check can still pass. Without alternateNetwork, wrong-network falls back to eip155:84532, which the local facilitator does not support either, and the second-chain balance checks are SKIPped."
 }
