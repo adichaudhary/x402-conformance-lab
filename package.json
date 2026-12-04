@@ -35,7 +35,7 @@
     "ajv-formats": "^3.0.1",
     "commander": "^15.1.0",
     "hono": "^4.13.23",
-    "viem": "^2.58.6"
+    "viem": "^2.58.8"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
