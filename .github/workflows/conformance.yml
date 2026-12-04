@@ -127,7 +127,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: upstream/go/go.mod
           cache: false
